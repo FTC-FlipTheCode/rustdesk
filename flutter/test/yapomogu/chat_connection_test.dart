@@ -163,7 +163,7 @@ void main() {
     test('waits the base delay plus a random share of the jitter', () {
       expect(withJitter(0).nextReconnectDelay(), const Duration(seconds: 5));
       expect(withJitter(0.5).nextReconnectDelay(), const Duration(milliseconds: 32500));
-      expect(withJitter(0.999999).nextReconnectDelay().inSeconds, 59);
+      expect(withJitter(0.99).nextReconnectDelay(), const Duration(milliseconds: 59450));
     });
   });
 
