@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:window_manager/window_manager.dart';
 import '../agent_controller.dart';
+import '../theme.dart';
 import 'package:flutter_hbb/common.dart' show gFFI;
 import 'package:flutter_hbb/yapomogu/pages/chat_page.dart';
 import 'package:flutter_hbb/yapomogu/pages/tickets_page.dart';
@@ -68,7 +69,7 @@ class _AgentHomePageState extends State<AgentHomePage> with WindowListener {
   Widget build(BuildContext context) {
     final ctrl = Get.find<AgentController>();
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
+      backgroundColor: const Color(0xFFF6FAEC),
       body: Row(children: [
         _Sidebar(currentTab: _tab, onTabChange: _go),
         Expanded(child: _content(ctrl)),
@@ -96,74 +97,97 @@ class _Sidebar extends StatelessWidget {
   Widget build(BuildContext context) {
     final ctrl = Get.find<AgentController>();
     return Container(
-      width: 220,
-      color: const Color(0xFF1E293B),
+      width: 228,
+      decoration: const BoxDecoration(color: YpColors.surface, border: Border(right: BorderSide(color: YpColors.border))),
       child: Column(children: [
-        // Header
+        // Header: logo and who this computer belongs to
         Container(
-          padding: const EdgeInsets.fromLTRB(16, 18, 16, 14),
-          decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Color(0x12FFFFFF)))),
+          padding: const EdgeInsets.fromLTRB(18, 18, 18, 14),
+          decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: YpColors.border))),
           child: Obx(() => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            _Avatar(ctrl.contactName.value),
-            const SizedBox(height: 10),
-            Text(ctrl.contactName.value.isEmpty ? 'Пользователь' : ctrl.contactName.value,
-                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Color(0xFFF1F5F9))),
-            const SizedBox(height: 2),
-            Text(ctrl.companyName.value, style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+            const YpLogo(width: 150),
+            const SizedBox(height: 14),
+            Row(children: [
+              _Avatar(ctrl.contactName.value),
+              const SizedBox(width: 10),
+              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(ctrl.contactName.value.isEmpty ? 'Пользователь' : ctrl.contactName.value,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: YpColors.text)),
+                const SizedBox(height: 1),
+                Text([ctrl.companyName.value, ctrl.branchName.value].where((x) => x.isNotEmpty).join(' · '),
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 11, color: YpColors.muted)),
+              ])),
+            ]),
           ])),
         ),
         // Nav
         Expanded(
           child: Padding(
-            padding: const EdgeInsets.all(8),
+            padding: const EdgeInsets.all(10),
             child: Obx(() => Column(children: [
-              _navItem(AgentTab.home, '🏠', 'Главная'),
-              _navItem(AgentTab.chat, '💬', 'Чат с IT отделом',
-                badge: ctrl.unreadChat.value),
-              _navItem(AgentTab.tickets, '📋', 'Мои заявки',
+              _navItem(AgentTab.home, Icons.home_outlined, 'Главная'),
+              _navItem(AgentTab.chat, Icons.chat_bubble_outline, 'Чат с IT-отделом',
+                badge: ctrl.unreadChat.value, strongBadge: true),
+              _navItem(AgentTab.tickets, Icons.receipt_long_outlined, 'Мои заявки',
                 badge: ctrl.tickets.where((t) => t.awaitsConfirmation).length),
-              _navItem(AgentTab.sysinfo, '💻', 'Информация о системе'),
+              _navItem(AgentTab.sysinfo, Icons.computer_outlined, 'Мой компьютер'),
             ])),
           ),
         ),
-        // Footer
+        // Footer: connection to the bridge and the hotline
         Container(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-          decoration: const BoxDecoration(border: Border(top: BorderSide(color: Color(0x12FFFFFF)))),
-          child: Obx(() => Row(children: [
-            Container(width: 7, height: 7, decoration: BoxDecoration(shape: BoxShape.circle,
-                color: ctrl.online.value ? const Color(0xFF22C55E) : const Color(0xFFF59E0B))),
-            const SizedBox(width: 6),
-            Expanded(child: Text(ctrl.online.value ? 'Подключён к серверу' : 'Нет связи с сервером, переподключаемся…',
-                style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)))),
-          ])),
+          padding: const EdgeInsets.fromLTRB(18, 12, 18, 12),
+          decoration: const BoxDecoration(border: Border(top: BorderSide(color: YpColors.border))),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Obx(() => Row(children: [
+              Container(width: 8, height: 8, decoration: BoxDecoration(shape: BoxShape.circle,
+                  color: ctrl.online.value ? YpColors.online : YpColors.offline)),
+              const SizedBox(width: 8),
+              Expanded(child: Text(ctrl.online.value ? 'Подключён к серверу' : 'Нет связи, переподключаемся…',
+                  style: const TextStyle(fontSize: 12, color: YpColors.body))),
+            ])),
+            const SizedBox(height: 6),
+            const Text('Горячая линия $kYpHotlinePhone', style: TextStyle(fontSize: 11, color: YpColors.muted)),
+          ]),
         ),
       ]),
     );
   }
 
-  Widget _navItem(AgentTab tab, String icon, String label, {int badge = 0}) {
+  Widget _navItem(AgentTab tab, IconData icon, String label, {int badge = 0, bool strongBadge = false}) {
     final active = currentTab == tab;
-    return GestureDetector(
-      onTap: () => onTabChange(tab),
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 2),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(7),
-          color: active ? const Color(0x2638BDF8) : Colors.transparent,
+    final fg = active ? YpColors.onLime : YpColors.body;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        hoverColor: YpColors.greenTint,
+        onTap: () => onTabChange(tab),
+        child: Container(
+          margin: const EdgeInsets.only(bottom: 2),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(10),
+            color: active ? YpColors.greenSoft : Colors.transparent,
+          ),
+          child: Row(children: [
+            Icon(icon, size: 18, color: fg),
+            const SizedBox(width: 10),
+            Expanded(child: Text(label, style: TextStyle(fontSize: 13, fontWeight: active ? FontWeight.w700 : FontWeight.normal, color: fg))),
+            if (badge > 0)
+              Container(
+                constraints: const BoxConstraints(minWidth: 20),
+                height: 20,
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                alignment: Alignment.center,
+                decoration: BoxDecoration(color: strongBadge ? YpColors.green : YpColors.lime, borderRadius: BorderRadius.circular(10)),
+                child: Text('$badge', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700,
+                    color: strongBadge ? Colors.white : YpColors.onLime)),
+              ),
+          ]),
         ),
-        child: Row(children: [
-          Text(icon, style: const TextStyle(fontSize: 15)),
-          const SizedBox(width: 10),
-          Expanded(child: Text(label, style: TextStyle(fontSize: 13, fontWeight: active ? FontWeight.w600 : FontWeight.normal, color: active ? const Color(0xFF38BDF8) : const Color(0xFF94A3B8)))),
-          if (badge > 0)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-              decoration: BoxDecoration(color: const Color(0xFFEF4444), borderRadius: BorderRadius.circular(99)),
-              child: Text('$badge', style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Colors.white)),
-            ),
-        ]),
       ),
     );
   }
@@ -174,11 +198,12 @@ class _Avatar extends StatelessWidget {
   const _Avatar(this.name);
   @override
   Widget build(BuildContext context) {
-    final initials = name.isNotEmpty ? name.trim().split(' ').take(2).map((w) => w[0]).join().toUpperCase() : '?';
+    final words = name.trim().split(RegExp(r'\s+')).where((w) => w.isNotEmpty);
+    final initials = words.isEmpty ? '?' : words.take(2).map((w) => w[0]).join().toUpperCase();
     return Container(
-      width: 40, height: 40,
-      decoration: const BoxDecoration(shape: BoxShape.circle, color: Color(0xFF334155)),
-      child: Center(child: Text(initials, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: Color(0xFF94A3B8)))),
+      width: 36, height: 36,
+      decoration: const BoxDecoration(shape: BoxShape.circle, color: YpColors.greenSoft),
+      child: Center(child: Text(initials, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: YpColors.green))),
     );
   }
 }
@@ -196,7 +221,11 @@ class _HomeContent extends StatelessWidget {
     return SingleChildScrollView(
       padding: const EdgeInsets.all(22),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const Text('Главная', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: Color(0xFF0F172A))),
+        Obx(() {
+          final name = greetingName(ctrl.contactName.value);
+          return Text(name.isEmpty ? 'Здравствуйте' : 'Здравствуйте, $name',
+              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: YpColors.text));
+        }),
         const SizedBox(height: 16),
         Obx(() => _RemoteCard(peerId: ctrl.peerId.value)),
         const SizedBox(height: 14),
@@ -231,39 +260,39 @@ class _RemoteCardState extends State<_RemoteCard> {
   Widget _card(String serverId, String password) {
     final formattedId = serverId.trim().isNotEmpty ? serverId : _formatId(widget.peerId);
     return Container(
-      padding: const EdgeInsets.all(18),
+      padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 20),
       decoration: BoxDecoration(
-        border: Border.all(color: const Color(0xFFE2E8F0)),
-        borderRadius: BorderRadius.circular(12),
-        color: const Color(0xFFFAFAFA),
+        border: Border.all(color: YpColors.border),
+        borderRadius: BorderRadius.circular(16),
+        color: YpColors.surface,
       ),
       child: Row(children: [
         Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Text('ID ДЛЯ ПОДКЛЮЧЕНИЯ', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Color(0xFF64748B), letterSpacing: .6)),
+          const Text('ВАШ ID ДЛЯ ПОДКЛЮЧЕНИЯ', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: YpColors.muted, letterSpacing: .6)),
           const SizedBox(height: 4),
-          SelectableText(formattedId, style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w700, color: Color(0xFF0F172A), letterSpacing: 3, fontFamily: 'monospace')),
+          SelectableText(formattedId, style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w800, color: YpColors.text, letterSpacing: 3, fontFeatures: [FontFeature.tabularFigures()])),
           const SizedBox(height: 8),
           Row(children: [
-            const Text('Пароль сессии', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+            const Text('Пароль сессии', style: TextStyle(fontSize: 12, color: Color(0xFF5C685A))),
             const SizedBox(width: 8),
-            SelectableText(_passVisible ? password : '••••••', style: const TextStyle(fontSize: 13, fontFamily: 'monospace', color: Color(0xFF374151))),
+            SelectableText(_passVisible ? password : '••••••', style: const TextStyle(fontSize: 13, fontFamily: 'monospace', color: Color(0xFF44503F))),
             const SizedBox(width: 6),
             GestureDetector(
               onTap: () => setState(() => _passVisible = !_passVisible),
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                decoration: BoxDecoration(color: const Color(0xFFF1F5F9), borderRadius: BorderRadius.circular(4), border: Border.all(color: const Color(0xFFE2E8F0))),
-                child: Text(_passVisible ? 'Скрыть' : 'Показать', style: const TextStyle(fontSize: 11, color: Color(0xFF374151))),
+                decoration: BoxDecoration(color: const Color(0xFFF3FBE3), borderRadius: BorderRadius.circular(4), border: Border.all(color: const Color(0xFFDEE8CB))),
+                child: Text(_passVisible ? 'Скрыть' : 'Показать', style: const TextStyle(fontSize: 11, color: Color(0xFF44503F))),
               ),
             ),
           ]),
         ])),
         const SizedBox(width: 16),
-        Container(width: 1, height: 54, color: const Color(0xFFE2E8F0)),
+        Container(width: 1, height: 54, color: const Color(0xFFDEE8CB)),
         const SizedBox(width: 16),
         const SizedBox(
           width: 160,
-          child: Text('Сообщите этот ID технику, чтобы он мог подключиться к вашему компьютеру', style: TextStyle(fontSize: 12, color: Color(0xFF64748B), height: 1.5)),
+          child: Text('Продиктуйте ID технику: он подключится, только когда вы нажмёте «Принять».', style: TextStyle(fontSize: 12, color: Color(0xFF5C685A), height: 1.5)),
         ),
       ]),
     );
@@ -282,29 +311,29 @@ class _ChatCta extends StatelessWidget {
   final VoidCallback onTap;
   const _ChatCta({required this.onTap});
   @override
-  Widget build(BuildContext context) => GestureDetector(
-    onTap: onTap,
-    child: Container(
-      padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        border: Border.all(color: const Color(0xFFDBEAFE)),
-        borderRadius: BorderRadius.circular(12),
-        color: const Color(0xFFEFF6FF),
+  Widget build(BuildContext context) => Material(
+    color: YpColors.green,
+    borderRadius: BorderRadius.circular(16),
+    child: InkWell(
+      borderRadius: BorderRadius.circular(16),
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 18),
+        child: Row(children: [
+          Container(
+            width: 46, height: 46,
+            decoration: BoxDecoration(color: YpColors.lime, borderRadius: BorderRadius.circular(12)),
+            child: const Icon(Icons.chat_bubble_outline, size: 24, color: YpColors.onLime),
+          ),
+          const SizedBox(width: 16),
+          const Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('Написать в IT-отдел', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: Colors.white)),
+            SizedBox(height: 3),
+            Text('Опишите проблему — заявка создастся сама', style: TextStyle(fontSize: 12, color: Color(0xFFD9F2A6))),
+          ])),
+          const Icon(Icons.chevron_right, color: Colors.white),
+        ]),
       ),
-      child: Row(children: [
-        Container(
-          width: 44, height: 44,
-          decoration: BoxDecoration(color: const Color(0xFF2563EB), borderRadius: BorderRadius.circular(10)),
-          child: const Center(child: Text('💬', style: TextStyle(fontSize: 22))),
-        ),
-        const SizedBox(width: 14),
-        const Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('Чат с IT отделом', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: Color(0xFF1E40AF))),
-          SizedBox(height: 3),
-          Text('Задайте вопрос или сообщите о проблеме', style: TextStyle(fontSize: 12, color: Color(0xFF3B82F6))),
-        ])),
-        const Icon(Icons.chevron_right, color: Color(0xFF3B82F6)),
-      ]),
     ),
   );
 }
@@ -319,17 +348,17 @@ class _LastTicketBar extends StatelessWidget {
     child: Container(
       padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
       decoration: BoxDecoration(
-        color: const Color(0xFFF8FAFC),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
+        color: const Color(0xFFF6FAEC),
+        border: Border.all(color: const Color(0xFFDEE8CB)),
         borderRadius: BorderRadius.circular(10),
       ),
       child: Row(children: [
         StatusPill(ticket),
         const SizedBox(width: 12),
         Expanded(child: Text('#${ticket.id} — ${ticket.title}', overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 13, color: Color(0xFF374151)))),
+            style: const TextStyle(fontSize: 13, color: Color(0xFF44503F)))),
         Text([ticketDate(ticket.date), ticket.technician].where((x) => x.isNotEmpty).join(' · '),
-            style: const TextStyle(fontSize: 12, color: Color(0xFF94A3B8))),
+            style: const TextStyle(fontSize: 12, color: Color(0xFF6B7768))),
       ]),
     ),
   );

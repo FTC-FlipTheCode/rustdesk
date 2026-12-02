@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../theme.dart';
 
 /// First screen of a non-installed (portable) copy. GPO installs are silent
 /// and never show it.
@@ -23,29 +24,31 @@ class _YapomoguInstallPageState extends State<YapomoguInstallPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
+      backgroundColor: const Color(0xFFF6FAEC),
       body: Center(
         child: Container(
           width: 400,
-          padding: const EdgeInsets.all(30),
+          padding: const EdgeInsets.fromLTRB(34, 30, 34, 30),
           decoration: BoxDecoration(
             color: Colors.white,
-            borderRadius: BorderRadius.circular(14),
-            boxShadow: [BoxShadow(color: Colors.black.withOpacity(.08), blurRadius: 24, offset: const Offset(0, 4))],
+            borderRadius: BorderRadius.circular(20),
+            boxShadow: [BoxShadow(color: const Color(0xFF107031).withOpacity(.14), blurRadius: 64, offset: const Offset(0, 24))],
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              const Center(child: YpLogo(width: 180)),
+              const SizedBox(height: 22),
               Text(widget.isUpgrade ? 'Обновление агента' : 'Установка агента',
-                  style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
+                  style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: YpColors.text)),
               const SizedBox(height: 6),
               Text(
                 widget.isUpgrade
                     ? 'На компьютере установлена более старая версия агента. Обновите её — настройки и регистрация сохранятся.'
                     : 'Агент нужен, чтобы IT-отдел мог помочь вам: чат, заявки и удалённый доступ по вашему разрешению. '
                         'Агент будет запускаться вместе с Windows.',
-                style: const TextStyle(fontSize: 13, color: Color(0xFF64748B), height: 1.5),
+                style: const TextStyle(fontSize: 13, color: Color(0xFF5C685A), height: 1.5),
               ),
               const SizedBox(height: 16),
               CheckboxListTile(
@@ -63,8 +66,8 @@ class _YapomoguInstallPageState extends State<YapomoguInstallPage> {
                 child: ElevatedButton(
                   onPressed: _installing ? null : _install,
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF2563EB),
-                    foregroundColor: Colors.white,
+                    backgroundColor: YpColors.lime,
+                    foregroundColor: YpColors.onLime,
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),
                   ),
                   child: Text(_installing
@@ -76,7 +79,7 @@ class _YapomoguInstallPageState extends State<YapomoguInstallPage> {
               if (_installing) ...[
                 const SizedBox(height: 10),
                 const Text('Windows может попросить разрешение на установку — нажмите «Да».',
-                    style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+                    style: TextStyle(fontSize: 12, color: Color(0xFF5C685A))),
               ],
             ],
           ),

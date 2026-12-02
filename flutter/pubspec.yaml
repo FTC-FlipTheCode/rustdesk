@@ -160,6 +160,16 @@ flutter:
     - assets/
 
   fonts:
+    # [agent] Brand font of the agent UI (same as the technician panel); OFL, see assets/OpenSans-OFL.txt
+    - family: OpenSans
+      fonts:
+        - asset: assets/OpenSans-Regular.ttf
+        - asset: assets/OpenSans-SemiBold.ttf
+          weight: 600
+        - asset: assets/OpenSans-Bold.ttf
+          weight: 700
+        - asset: assets/OpenSans-ExtraBold.ttf
+          weight: 800
     - family: GestureIcons
       fonts:
         - asset: assets/gestures.ttf

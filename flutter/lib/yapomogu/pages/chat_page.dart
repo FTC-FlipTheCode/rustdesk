@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import '../theme.dart';
 import 'package:get/get.dart';
 import '../agent_controller.dart';
 import '../bridge_client.dart';
@@ -63,7 +64,7 @@ class _ChatPageState extends State<ChatPage> {
           width: 460,
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
             const Text('Снимок увидят только сотрудники IT-отдела. Он попадёт в чат и в заявку.',
-                style: TextStyle(fontSize: 12.5, color: Color(0xFF64748B))),
+                style: TextStyle(fontSize: 12.5, color: Color(0xFF5C685A))),
             const SizedBox(height: 12),
             ClipRRect(borderRadius: BorderRadius.circular(8),
                 child: Image.memory(shot, height: 240, fit: BoxFit.contain)),
@@ -73,7 +74,7 @@ class _ChatPageState extends State<ChatPage> {
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
           ElevatedButton(
             onPressed: () => Navigator.pop(ctx, true),
-            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2563EB), foregroundColor: Colors.white),
+            style: ElevatedButton.styleFrom(backgroundColor: YpColors.lime, foregroundColor: YpColors.onLime),
             child: const Text('Отправить'),
           ),
         ],
@@ -90,10 +91,14 @@ class _ChatPageState extends State<ChatPage> {
     final ctrl = Get.find<AgentController>();
     return Column(children: [
       Container(
-        padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
-        decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Color(0xFFE2E8F0))), color: Colors.white),
+        padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 16),
+        decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Color(0xFFDEE8CB))), color: Colors.white),
         child: const Row(children: [
-          Text('Чат с IT отделом', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: Color(0xFF0F172A))),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('Чат с IT-отделом', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: Color(0xFF1B2B1F))),
+            SizedBox(height: 2),
+            Text('Опишите проблему — техник ответит здесь', style: TextStyle(fontSize: 12, color: Color(0xFF5C685A))),
+          ])),
         ]),
       ),
       Expanded(
@@ -122,7 +127,7 @@ class _ChatPageState extends State<ChatPage> {
       ),
       Container(
         padding: const EdgeInsets.all(12),
-        decoration: const BoxDecoration(border: Border(top: BorderSide(color: Color(0xFFE2E8F0)))),
+        decoration: const BoxDecoration(border: Border(top: BorderSide(color: Color(0xFFDEE8CB)))),
         child: Row(children: [
           Tooltip(
             message: 'Отправить снимок экрана',
@@ -131,12 +136,12 @@ class _ChatPageState extends State<ChatPage> {
               style: OutlinedButton.styleFrom(
                 minimumSize: const Size(44, 44),
                 padding: EdgeInsets.zero,
-                side: const BorderSide(color: Color(0xFFD1D5DB)),
+                side: const BorderSide(color: Color(0xFFCCD8B8)),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
               ),
               child: _capturing
                   ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                  : const Icon(Icons.photo_camera_outlined, size: 20, color: Color(0xFF334155)),
+                  : const Icon(Icons.photo_camera_outlined, size: 20, color: Color(0xFF44503F)),
             ),
           ),
           const SizedBox(width: 8),
@@ -146,8 +151,8 @@ class _ChatPageState extends State<ChatPage> {
               decoration: InputDecoration(
                 hintText: 'Введите сообщение...',
                 contentPadding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: Color(0xFFD1D5DB))),
-                focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: Color(0xFF2563EB), width: 1.5)),
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: Color(0xFFCCD8B8))),
+                focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: Color(0xFF107031), width: 1.5)),
               ),
               onSubmitted: (_) => _send(ctrl),
             ),
@@ -156,7 +161,7 @@ class _ChatPageState extends State<ChatPage> {
           ElevatedButton(
             onPressed: () => _send(ctrl),
             style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF2563EB),
+              backgroundColor: const Color(0xFF107031),
               padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
             ),
@@ -181,7 +186,7 @@ class _MessageBubble extends StatelessWidget {
         constraints: const BoxConstraints(maxWidth: 420),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         decoration: BoxDecoration(
-          color: isIn ? const Color(0xFFF1F5F9) : const Color(0xFF2563EB),
+          color: isIn ? const Color(0xFFF3FBE3) : const Color(0xFF107031),
           borderRadius: BorderRadius.only(
             topLeft: const Radius.circular(12), topRight: const Radius.circular(12),
             bottomLeft: isIn ? Radius.zero : const Radius.circular(12),
@@ -193,9 +198,9 @@ class _MessageBubble extends StatelessWidget {
             ClipRRect(borderRadius: BorderRadius.circular(6), child: Image.memory(msg.image!, width: 220, fit: BoxFit.cover)),
             const SizedBox(height: 6),
           ],
-          Text(msg.content, style: TextStyle(fontSize: 13, color: isIn ? const Color(0xFF1E293B) : Colors.white, height: 1.45)),
+          Text(msg.content, style: TextStyle(fontSize: 13, color: isIn ? const Color(0xFF1B2B1F) : Colors.white, height: 1.45)),
           const SizedBox(height: 4),
-          Text(msg.time, style: TextStyle(fontSize: 11, color: isIn ? const Color(0xFF94A3B8) : Colors.white54)),
+          Text(msg.time, style: TextStyle(fontSize: 11, color: isIn ? const Color(0xFF6B7768) : Colors.white54)),
         ]),
       ),
     );
@@ -209,8 +214,8 @@ class _Note extends StatelessWidget {
   Widget build(BuildContext context) {
     final (bg, border, fg) = switch (msg.tone) {
       NoteTone.good => (const Color(0xFFF0FDF4), const Color(0xFFBBF7D0), const Color(0xFF15803D)),
-      NoteTone.muted => (const Color(0xFFF8FAFC), const Color(0xFFE2E8F0), const Color(0xFF475569)),
-      NoteTone.info => (const Color(0xFFEFF6FF), const Color(0xFFBFDBFE), const Color(0xFF1D4ED8)),
+      NoteTone.muted => (const Color(0xFFF6FAEC), const Color(0xFFDEE8CB), const Color(0xFF44503F)),
+      NoteTone.info => (const Color(0xFFF3FBE3), const Color(0xFFD9F2A6), const Color(0xFF0E5F2A)),
     };
     return Center(
       child: Container(
@@ -254,12 +259,12 @@ class _SolveCardState extends State<_SolveCard> {
         const Text('Проблема решена?', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700)),
         const SizedBox(height: 3),
         Text('${t.technician.isEmpty ? 'Техник' : t.technician} закрыл заявку «${t.title}». Подтвердите или напишите, что осталось.',
-            style: const TextStyle(fontSize: 12.5, color: Color(0xFF475569))),
+            style: const TextStyle(fontSize: 12.5, color: Color(0xFF44503F))),
         const SizedBox(height: 12),
         Row(children: [
           Expanded(child: ElevatedButton(
             onPressed: _busy ? null : () => _answer(true),
-            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF22C55E), foregroundColor: Colors.white),
+            style: ElevatedButton.styleFrom(backgroundColor: YpColors.lime, foregroundColor: YpColors.onLime),
             child: const Text('Да, всё работает'),
           )),
           const SizedBox(width: 8),
@@ -319,7 +324,7 @@ class _RateCardState extends State<RateCard> {
         const Text('Оцените, пожалуйста, работу', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700)),
         const SizedBox(height: 3),
         Text('Заявка #${t.id}${t.technician.isEmpty ? '' : ' · ${t.technician}'}',
-            style: const TextStyle(fontSize: 12.5, color: Color(0xFF475569))),
+            style: const TextStyle(fontSize: 12.5, color: Color(0xFF44503F))),
         const SizedBox(height: 10),
         Row(children: [
           for (var i = 1; i <= 5; i++)
@@ -338,7 +343,7 @@ class _RateCardState extends State<RateCard> {
                       border: Border.all(color: i <= _value ? const Color(0xFFF59E0B) : const Color(0xFFFDE68A), width: 1.5),
                       borderRadius: BorderRadius.circular(9),
                     ),
-                    child: Icon(Icons.star_rounded, color: i <= _value ? const Color(0xFFF59E0B) : const Color(0xFFCBD5E1)),
+                    child: Icon(Icons.star_rounded, color: i <= _value ? const Color(0xFFF59E0B) : const Color(0xFFCCD8B8)),
                   ),
                 ),
               ),
@@ -354,7 +359,7 @@ class _RateCardState extends State<RateCard> {
             isDense: true,
             filled: true,
             fillColor: Colors.white,
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(7), borderSide: const BorderSide(color: Color(0xFFE2E8F0))),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(7), borderSide: const BorderSide(color: Color(0xFFDEE8CB))),
           ),
           style: const TextStyle(fontSize: 13),
         ),
@@ -362,7 +367,7 @@ class _RateCardState extends State<RateCard> {
         Row(children: [
           ElevatedButton(
             onPressed: _value == 0 || _busy ? null : _send,
-            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2563EB), foregroundColor: Colors.white),
+            style: ElevatedButton.styleFrom(backgroundColor: YpColors.lime, foregroundColor: YpColors.onLime),
             child: const Text('Отправить оценку'),
           ),
           const SizedBox(width: 8),

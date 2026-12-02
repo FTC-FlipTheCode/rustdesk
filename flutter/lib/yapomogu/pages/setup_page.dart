@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import '../agent_controller.dart';
+import '../theme.dart';
 
 class SetupPage extends StatefulWidget {
   const SetupPage({super.key});
@@ -26,9 +27,12 @@ class _SetupPageState extends State<SetupPage> {
   Widget build(BuildContext context) {
     final ctrl = Get.find<AgentController>();
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
-      body: Center(
-        child: Obx(() => _buildCard(ctrl)),
+      body: Container(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
+              colors: [Color(0xFFFBFFF3), Color(0xFFE9F7C8)]),
+        ),
+        child: Center(child: SingleChildScrollView(child: Obx(() => _buildCard(ctrl)))),
       ),
     );
   }
@@ -36,17 +40,19 @@ class _SetupPageState extends State<SetupPage> {
   Widget _buildCard(AgentController ctrl) {
     final step = ctrl.step.value;
     return Container(
-      width: 380,
-      padding: const EdgeInsets.all(30),
+      width: 400,
+      padding: const EdgeInsets.fromLTRB(34, 30, 34, 30),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(14),
-        boxShadow: [BoxShadow(color: Colors.black.withOpacity(.08), blurRadius: 24, offset: const Offset(0, 4))],
+        borderRadius: BorderRadius.circular(20),
+        boxShadow: [BoxShadow(color: const Color(0xFF107031).withOpacity(.14), blurRadius: 64, offset: const Offset(0, 24))],
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          const Center(child: YpLogo(width: 180)),
+          const SizedBox(height: 18),
           _StepDots(currentIndex: _stepIndex(step)),
           const SizedBox(height: 22),
           if (step == SetupStep.inn) ..._innStep(ctrl),
@@ -67,7 +73,7 @@ class _SetupPageState extends State<SetupPage> {
   List<Widget> _innStep(AgentController ctrl) => [
     const Text('Ваша организация', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
     const SizedBox(height: 6),
-    const Text('Введите ИНН компании — мы найдём её в системе', style: TextStyle(fontSize: 13, color: Color(0xFF64748B))),
+    const Text('Введите ИНН компании — мы найдём её в системе', style: TextStyle(fontSize: 13, color: Color(0xFF5C685A))),
     const SizedBox(height: 18),
     _label('ИНН организации'),
     _textField(_innCtrl, '7701234567', TextInputType.number),
@@ -81,11 +87,11 @@ class _SetupPageState extends State<SetupPage> {
   ];
 
   List<Widget> _contactStep(AgentController ctrl) => [
-    Text(ctrl.companyName.value, style: const TextStyle(fontSize: 13, color: Color(0xFF2563EB), fontWeight: FontWeight.w600)),
+    Text(ctrl.companyName.value, style: const TextStyle(fontSize: 13, color: Color(0xFF107031), fontWeight: FontWeight.w600)),
     const SizedBox(height: 8),
     const Text('Кто вы?', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
     const SizedBox(height: 6),
-    const Text('Укажите ваш телефон или ФИО', style: TextStyle(fontSize: 13, color: Color(0xFF64748B))),
+    const Text('Укажите ваш телефон или ФИО', style: TextStyle(fontSize: 13, color: Color(0xFF5C685A))),
     const SizedBox(height: 16),
     Row(children: [
       _toggleBtn('Телефон', _usePhone, () => setState(() => _usePhone = true)),
@@ -118,7 +124,7 @@ class _SetupPageState extends State<SetupPage> {
       const SizedBox(height: 6),
       Text(
         needPhone ? 'Найдено несколько человек с таким именем. Добавьте номер телефона.' : 'Найдено несколько человек с таким номером. Добавьте ФИО.',
-        style: const TextStyle(fontSize: 13, color: Color(0xFF64748B)),
+        style: const TextStyle(fontSize: 13, color: Color(0xFF5C685A)),
       ),
       const SizedBox(height: 16),
       if (needPhone) ...[
@@ -141,11 +147,11 @@ class _SetupPageState extends State<SetupPage> {
   }
 
   List<Widget> _waitingStep(AgentController ctrl) => [
-    const Center(child: SizedBox(width: 52, height: 52, child: CircularProgressIndicator(strokeWidth: 4, color: Color(0xFF2563EB)))),
+    const Center(child: SizedBox(width: 52, height: 52, child: CircularProgressIndicator(strokeWidth: 4, color: Color(0xFF107031)))),
     const SizedBox(height: 20),
     const Center(child: Text('Ожидаем подтверждения', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700))),
     const SizedBox(height: 8),
-    const Center(child: Text('Техник проверит ваши данные и активирует устройство.', textAlign: TextAlign.center, style: TextStyle(fontSize: 13, color: Color(0xFF64748B)))),
+    const Center(child: Text('Техник проверит ваши данные и активирует устройство.', textAlign: TextAlign.center, style: TextStyle(fontSize: 13, color: Color(0xFF5C685A)))),
     const SizedBox(height: 20),
     _ghostBtn('Написать в IT прямо сейчас', () {
       // Open chat even before confirmed — sends via Chatwoot pending flow
@@ -155,7 +161,7 @@ class _SetupPageState extends State<SetupPage> {
 
   Widget _label(String text) => Padding(
     padding: const EdgeInsets.only(bottom: 5),
-    child: Text(text.toUpperCase(), style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF374151), letterSpacing: .4)),
+    child: Text(text.toUpperCase(), style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF44503F), letterSpacing: .4)),
   );
 
   Widget _textField(TextEditingController c, String hint, TextInputType type) => TextField(
@@ -163,10 +169,10 @@ class _SetupPageState extends State<SetupPage> {
     keyboardType: type,
     decoration: InputDecoration(
       hintText: hint,
-      hintStyle: const TextStyle(color: Color(0xFF9CA3AF)),
+      hintStyle: const TextStyle(color: Color(0xFF6B7768)),
       contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
-      border: OutlineInputBorder(borderRadius: BorderRadius.circular(7), borderSide: const BorderSide(color: Color(0xFFD1D5DB))),
-      focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(7), borderSide: const BorderSide(color: Color(0xFF2563EB), width: 1.5)),
+      border: OutlineInputBorder(borderRadius: BorderRadius.circular(7), borderSide: const BorderSide(color: Color(0xFFCCD8B8))),
+      focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(7), borderSide: const BorderSide(color: Color(0xFF107031), width: 1.5)),
     ),
   );
 
@@ -175,14 +181,15 @@ class _SetupPageState extends State<SetupPage> {
     child: ElevatedButton(
       onPressed: loading ? null : onTap,
       style: ElevatedButton.styleFrom(
-        backgroundColor: const Color(0xFF2563EB),
-        disabledBackgroundColor: const Color(0xFF93C5FD),
-        padding: const EdgeInsets.symmetric(vertical: 12),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),
+        backgroundColor: YpColors.lime,
+        disabledBackgroundColor: YpColors.greenSoft,
+        elevation: 0,
+        padding: const EdgeInsets.symmetric(vertical: 14),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       ),
       child: loading
-          ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-          : Text(label, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Colors.white)),
+          ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: YpColors.onLime))
+          : Text(label, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: YpColors.onLime)),
     ),
   );
 
@@ -192,10 +199,10 @@ class _SetupPageState extends State<SetupPage> {
       onPressed: onTap,
       style: OutlinedButton.styleFrom(
         padding: const EdgeInsets.symmetric(vertical: 11),
-        side: const BorderSide(color: Color(0xFFCBD5E1)),
+        side: const BorderSide(color: Color(0xFFCCD8B8)),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),
       ),
-      child: Text(label, style: const TextStyle(fontSize: 14, color: Color(0xFF64748B))),
+      child: Text(label, style: const TextStyle(fontSize: 14, color: Color(0xFF5C685A))),
     ),
   );
 
@@ -205,11 +212,11 @@ class _SetupPageState extends State<SetupPage> {
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 9),
         decoration: BoxDecoration(
-          border: Border.all(color: selected ? const Color(0xFF2563EB) : const Color(0xFFD1D5DB)),
+          border: Border.all(color: selected ? const Color(0xFF107031) : const Color(0xFFCCD8B8)),
           borderRadius: BorderRadius.circular(7),
-          color: selected ? const Color(0xFFEFF6FF) : Colors.white,
+          color: selected ? const Color(0xFFF3FBE3) : Colors.white,
         ),
-        child: Center(child: Text(label, style: TextStyle(fontSize: 13, fontWeight: selected ? FontWeight.w600 : FontWeight.normal, color: selected ? const Color(0xFF1D4ED8) : const Color(0xFF374151)))),
+        child: Center(child: Text(label, style: TextStyle(fontSize: 13, fontWeight: selected ? FontWeight.w600 : FontWeight.normal, color: selected ? const Color(0xFF0E5F2A) : const Color(0xFF44503F)))),
       ),
     ),
   );
@@ -236,15 +243,15 @@ class _StepDots extends StatelessWidget {
       width: 26, height: 26,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        color: isDone ? const Color(0xFF22C55E) : isActive ? const Color(0xFF2563EB) : const Color(0xFFE2E8F0),
+        color: isDone ? const Color(0xFF2E9E4F) : isActive ? const Color(0xFF107031) : const Color(0xFFDEE8CB),
       ),
       child: Center(child: isDone
           ? const Icon(Icons.check, size: 14, color: Colors.white)
-          : Text('${i + 1}', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: isActive ? Colors.white : const Color(0xFF64748B)))),
+          : Text('${i + 1}', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: isActive ? Colors.white : const Color(0xFF5C685A)))),
     );
   }
 
   Widget _line(int i) => Expanded(
-    child: Container(height: 2, color: i < currentIndex ? const Color(0xFF22C55E) : const Color(0xFFE2E8F0)),
+    child: Container(height: 2, color: i < currentIndex ? const Color(0xFF2E9E4F) : const Color(0xFFDEE8CB)),
   );
 }

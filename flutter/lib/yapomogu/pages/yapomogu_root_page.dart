@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../theme.dart';
 import 'package:get/get.dart';
 import '../agent_controller.dart';
 import 'setup_page.dart';
@@ -10,7 +11,7 @@ class YapomoguRootPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ctrl = Get.find<AgentController>();
-    return Obx(() {
+    return YpTheme(child: Obx(() {
       switch (ctrl.step.value) {
         case SetupStep.confirmed:
           return const AgentHomePage();
@@ -19,7 +20,7 @@ class YapomoguRootPage extends StatelessWidget {
         default:
           return const SetupPage();
       }
-    });
+    }));
   }
 }
 
@@ -28,7 +29,7 @@ class _RejectedPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
+      backgroundColor: const Color(0xFFF6FAEC),
       body: Center(
         child: Container(
           width: 360,
@@ -41,11 +42,11 @@ class _RejectedPage extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Text('❌', style: TextStyle(fontSize: 48)),
+              const Icon(Icons.block, size: 48, color: Color(0xFFDC2626)),
               const SizedBox(height: 16),
               const Text('Устройство отклонено', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
               const SizedBox(height: 8),
-              const Text('Обратитесь к системному администратору.', textAlign: TextAlign.center, style: TextStyle(fontSize: 13, color: Color(0xFF64748B))),
+              const Text('Обратитесь к системному администратору.', textAlign: TextAlign.center, style: TextStyle(fontSize: 13, color: Color(0xFF5C685A))),
             ],
           ),
         ),

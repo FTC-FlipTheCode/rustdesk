@@ -27,6 +27,7 @@ import '../widgets/button.dart';
 import '../../yapomogu/agent_bindings.dart';
 import '../../yapomogu/pages/yapomogu_root_page.dart';
 import '../../yapomogu/pages/install_page.dart';
+import '../../yapomogu/theme.dart';
 
 class DesktopHomePage extends StatefulWidget {
   const DesktopHomePage({Key? key}) : super(key: key);
@@ -65,11 +66,11 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     // initState above still runs the RustDesk background wiring (ID, window events).
     if (isWindows && !bind.isDisableInstallation()) {
       if (!bind.mainIsInstalled()) {
-        return YapomoguInstallPage(onInstall: _installAgent);
+        return YpTheme(child: YapomoguInstallPage(onInstall: _installAgent));
       }
       // A newer copy started over an older installation: offer the stock in-place upgrade.
       if (bind.mainIsInstalledLowerVersion()) {
-        return YapomoguInstallPage(onInstall: _upgradeAgent, isUpgrade: true);
+        return YpTheme(child: YapomoguInstallPage(onInstall: _upgradeAgent, isUpgrade: true));
       }
     }
     return _buildBlock(child: const YapomoguRootPage());

@@ -41,17 +41,17 @@ class _SysinfoPageState extends State<SysinfoPage> {
 
   Widget _header() => Container(
     padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
-    decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Color(0xFFE2E8F0))), color: Colors.white),
+    decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Color(0xFFDEE8CB))), color: Colors.white),
     child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-      const Text('Информация о системе', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: Color(0xFF0F172A))),
+      const Text('Мой компьютер', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: Color(0xFF1B2B1F))),
       OutlinedButton(
         onPressed: _loading ? null : _load,
         style: OutlinedButton.styleFrom(
-          side: const BorderSide(color: Color(0xFFE2E8F0)),
+          side: const BorderSide(color: Color(0xFFDEE8CB)),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
         ),
-        child: _loading ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)) : const Text('Обновить', style: TextStyle(fontSize: 12, color: Color(0xFF374151))),
+        child: _loading ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)) : const Text('Обновить', style: TextStyle(fontSize: 12, color: Color(0xFF44503F))),
       ),
     ]),
   );
@@ -86,13 +86,13 @@ class _SysinfoPageState extends State<SysinfoPage> {
     width: wide ? double.infinity : 240,
     child: Container(
       padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(border: Border.all(color: const Color(0xFFE2E8F0)), borderRadius: BorderRadius.circular(10), color: Colors.white),
+      decoration: BoxDecoration(border: Border.all(color: const Color(0xFFDEE8CB)), borderRadius: BorderRadius.circular(10), color: Colors.white),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(label.toUpperCase(), style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Color(0xFF64748B), letterSpacing: .5)),
+        Text(label.toUpperCase(), style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Color(0xFF5C685A), letterSpacing: .5)),
         const SizedBox(height: 6),
         isId
-            ? Text(value, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: Color(0xFF2563EB), letterSpacing: 3, fontFamily: 'monospace'))
-            : Text(value, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Color(0xFF0F172A))),
+            ? Text(value, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: Color(0xFF107031), letterSpacing: 3, fontFamily: 'monospace'))
+            : Text(value, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Color(0xFF1B2B1F))),
       ]),
     ),
   );
@@ -101,23 +101,23 @@ class _SysinfoPageState extends State<SysinfoPage> {
     width: 240,
     child: Container(
       padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(border: Border.all(color: const Color(0xFFE2E8F0)), borderRadius: BorderRadius.circular(10), color: Colors.white),
+      decoration: BoxDecoration(border: Border.all(color: const Color(0xFFDEE8CB)), borderRadius: BorderRadius.circular(10), color: Colors.white),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const Text('ДИСК C:', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Color(0xFF64748B), letterSpacing: .5)),
+        const Text('ДИСК C:', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Color(0xFF5C685A), letterSpacing: .5)),
         const SizedBox(height: 6),
-        Text(s.disk, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Color(0xFF0F172A))),
+        Text(s.disk, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Color(0xFF1B2B1F))),
         const SizedBox(height: 8),
         ClipRRect(
           borderRadius: BorderRadius.circular(3),
           child: LinearProgressIndicator(
             value: 1 - s.diskFreePercent,
             minHeight: 6,
-            backgroundColor: const Color(0xFFE2E8F0),
-            valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFF2563EB)),
+            backgroundColor: const Color(0xFFDEE8CB),
+            valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFF107031)),
           ),
         ),
         const SizedBox(height: 4),
-        Text('${(s.diskFreePercent * 100).toStringAsFixed(0)}% свободно', style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+        Text('${(s.diskFreePercent * 100).toStringAsFixed(0)}% свободно', style: const TextStyle(fontSize: 11, color: Color(0xFF5C685A))),
       ]),
     ),
   );
@@ -133,10 +133,10 @@ class _HealthSection extends StatelessWidget {
     final hasIssues = items.any((i) => i.severity == HealthSeverity.warn || i.severity == HealthSeverity.err);
     return Container(
       padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(border: Border.all(color: const Color(0xFFE2E8F0)), borderRadius: BorderRadius.circular(10), color: Colors.white),
+      decoration: BoxDecoration(border: Border.all(color: const Color(0xFFDEE8CB)), borderRadius: BorderRadius.circular(10), color: Colors.white),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
-          const Expanded(child: Text('Состояние системы', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Color(0xFF0F172A)))),
+          const Expanded(child: Text('Состояние системы', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Color(0xFF1B2B1F)))),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
             decoration: BoxDecoration(
@@ -149,12 +149,12 @@ class _HealthSection extends StatelessWidget {
           OutlinedButton(
             onPressed: onRecheck,
             style: OutlinedButton.styleFrom(
-              side: const BorderSide(color: Color(0xFFE2E8F0)),
+              side: const BorderSide(color: Color(0xFFDEE8CB)),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
               minimumSize: Size.zero,
             ),
-            child: const Text('Проверить', style: TextStyle(fontSize: 12, color: Color(0xFF374151))),
+            child: const Text('Проверить', style: TextStyle(fontSize: 12, color: Color(0xFF44503F))),
           ),
         ]),
         const SizedBox(height: 12),
@@ -171,17 +171,17 @@ class _HealthItemWidget extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (bg, border, icon, titleColor) = switch (item.severity) {
-      HealthSeverity.err  => (const Color(0xFFFEF2F2), const Color(0xFFFECACA), '🔴', const Color(0xFFDC2626)),
-      HealthSeverity.warn => (const Color(0xFFFFFBEB), const Color(0xFFFDE68A), '⚠️', const Color(0xFF92400E)),
-      HealthSeverity.info => (const Color(0xFFEFF6FF), const Color(0xFFBFDBFE), 'ℹ️', const Color(0xFF1D4ED8)),
-      HealthSeverity.ok   => (const Color(0xFFF0FDF4), const Color(0xFFBBF7D0), '✅', const Color(0xFF15803D)),
+      HealthSeverity.err  => (const Color(0xFFFEF2F2), const Color(0xFFFECACA), Icons.error_outline, const Color(0xFFDC2626)),
+      HealthSeverity.warn => (const Color(0xFFFFFBEB), const Color(0xFFFDE68A), Icons.warning_amber_rounded, const Color(0xFF92400E)),
+      HealthSeverity.info => (const Color(0xFFF3FBE3), const Color(0xFFD9F2A6), Icons.info_outline, const Color(0xFF0E5F2A)),
+      HealthSeverity.ok   => (const Color(0xFFF0FDF4), const Color(0xFFBBF7D0), Icons.check_circle_outline, const Color(0xFF15803D)),
     };
     return Container(
       margin: const EdgeInsets.only(bottom: 6),
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(color: bg, border: Border.all(color: border), borderRadius: BorderRadius.circular(9)),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(icon, style: const TextStyle(fontSize: 15)),
+        Icon(icon, size: 18, color: titleColor),
         const SizedBox(width: 10),
         Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(item.title, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: titleColor)),

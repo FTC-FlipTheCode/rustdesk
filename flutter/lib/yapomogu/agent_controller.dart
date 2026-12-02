@@ -31,6 +31,15 @@ const kYpHotlinePhone = '8 800 775-75-75';
 
 enum SetupStep { inn, contact, needsClarification, waiting, confirmed, rejected }
 
+/// The name to greet the client by: "Иванов Иван" → "Иван", "Иванов Иван Петрович" → "Иван Петрович".
+/// Empty when there is no name (or it is a phone number), so the greeting stays plain.
+String greetingName(String fio) {
+  final words = fio.trim().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+  if (words.isEmpty || words.any((w) => RegExp(r'\d').hasMatch(w))) return '';
+  if (words.length == 1) return words.first;
+  return words.sublist(1).join(' ');
+}
+
 class AgentController extends GetxController {
   final BridgeClient bridgeClient;
   final SseClient sseClient;
@@ -56,6 +65,7 @@ class AgentController extends GetxController {
   final RxString companyName = ''.obs;
   final RxInt entityId = 0.obs;
   final RxString contactName = ''.obs;
+  final RxString branchName = ''.obs;
   final RxString error = ''.obs;
   final RxBool isLoading = false.obs;
   final RxList<ChatMessage> messages = <ChatMessage>[].obs;
@@ -100,11 +110,13 @@ class AgentController extends GetxController {
     companyName.value = prefs.getString('yp_company') ?? '';
     entityId.value = prefs.getInt('yp_entity_id') ?? 0;
     contactName.value = prefs.getString('yp_contact_name') ?? '';
+    branchName.value = prefs.getString('yp_branch_name') ?? '';
     step.value = SetupStep.values.firstWhere((s) => s.name == savedStep, orElse: () => SetupStep.inn);
     if (step.value == SetupStep.waiting) startPolling();
     if (step.value == SetupStep.confirmed) {
       connectSse();
       loadTickets();
+      refreshIdentity();
     }
     if (step.value == SetupStep.waiting || step.value == SetupStep.confirmed) startSysinfoReports();
   }
@@ -115,6 +127,7 @@ class AgentController extends GetxController {
     await prefs.setString('yp_company', companyName.value);
     await prefs.setInt('yp_entity_id', entityId.value);
     await prefs.setString('yp_contact_name', contactName.value);
+    await prefs.setString('yp_branch_name', branchName.value);
   }
 
   // On first launch RustDesk may still be generating the ID when onInit runs.
@@ -229,7 +242,7 @@ class AgentController extends GetxController {
         stopPolling();
         connectSse();
         loadTickets();
-        await persistState();
+        await applyStatus(status);
       } else if (status.status == 'rejected') {
         step.value = SetupStep.rejected;
         stopPolling();
@@ -239,6 +252,24 @@ class AgentController extends GetxController {
       }
     } catch (_) {
       _scheduleNextPoll();
+    }
+  }
+
+  /// Names from a confirmed device's status; empty values never wipe what was saved.
+  Future<void> applyStatus(DeviceStatus s) async {
+    if (s.contactName.isNotEmpty) contactName.value = s.contactName;
+    if (s.companyName.isNotEmpty) companyName.value = s.companyName;
+    if (s.branchName.isNotEmpty) branchName.value = s.branchName;
+    await persistState();
+  }
+
+  /// On start: the technician may have fixed the name or moved the PC to another branch.
+  Future<void> refreshIdentity() async {
+    try {
+      final s = await bridgeClient.deviceStatus(await _ensurePeerId());
+      if (s.status == 'confirmed') await applyStatus(s);
+    } catch (_) {
+      // offline: keep the saved names
     }
   }
 

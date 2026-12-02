@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'theme.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'package:flutter_hbb/consts.dart';
@@ -90,12 +91,15 @@ class _YpSessionBannerState extends State<YpSessionBanner> {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: _byPassword ? const Color(0xFFB45309) : const Color(0xFF16A34A),
+      // Green: the client accepted. Navy with a lock: unattended access, nobody was asked.
+      color: _byPassword ? _kPasswordSession : YpColors.green,
       child: DragToMoveArea(
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
           child: Row(children: [
-            Container(width: 9, height: 9, decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle)),
+            _byPassword
+                ? const Icon(Icons.lock_outline, size: 16, color: Colors.white)
+                : Container(width: 10, height: 10, decoration: const BoxDecoration(color: YpColors.lime, shape: BoxShape.circle)),
             const SizedBox(width: 12),
             Expanded(
               child: Text.rich(
@@ -114,11 +118,11 @@ class _YpSessionBannerState extends State<YpSessionBanner> {
               onPressed: _ending ? null : _end,
               style: ElevatedButton.styleFrom(
                 backgroundColor: Colors.white,
-                foregroundColor: const Color(0xFFB91C1C),
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                foregroundColor: _byPassword ? _kPasswordSession : YpColors.green,
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
               ),
-              child: Text(_ending ? 'Завершаем…' : 'Завершить сеанс', style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+              child: Text(_ending ? 'Завершаем…' : 'Завершить сеанс', style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
             ),
           ]),
         ),
@@ -126,3 +130,5 @@ class _YpSessionBannerState extends State<YpSessionBanner> {
     );
   }
 }
+
+const _kPasswordSession = Color(0xFF1E3A5F);

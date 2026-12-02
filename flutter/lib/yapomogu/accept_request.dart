@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter_svg/flutter_svg.dart';
+import 'theme.dart';
 import 'package:provider/provider.dart';
 
 import 'package:flutter_hbb/models/platform_model.dart';
@@ -92,8 +92,8 @@ class _YpAcceptRequestState extends State<YpAcceptRequest> {
           height: 52,
           padding: const EdgeInsets.symmetric(horizontal: 20),
           alignment: Alignment.centerLeft,
-          decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Color(0xFFE2E8F0)))),
-          child: SvgPicture.asset('assets/yapomogu_logo.svg', height: 28),
+          decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Color(0xFFDEE8CB)))),
+          child: const YpLogo(width: 108),
         ),
         Expanded(
           child: Padding(
@@ -102,9 +102,9 @@ class _YpAcceptRequestState extends State<YpAcceptRequest> {
               Row(children: [
                 CircleAvatar(
                   radius: 22,
-                  backgroundColor: const Color(0xFFDBEAFE),
+                  backgroundColor: const Color(0xFFE9F7C8),
                   child: Text(ypInitials(who),
-                      style: const TextStyle(color: Color(0xFF1D4ED8), fontWeight: FontWeight.w700, fontSize: 16)),
+                      style: const TextStyle(color: Color(0xFF0E5F2A), fontWeight: FontWeight.w700, fontSize: 16)),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -112,10 +112,10 @@ class _YpAcceptRequestState extends State<YpAcceptRequest> {
                     Text('$who просит подключиться',
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: Color(0xFF0F172A))),
+                        style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: Color(0xFF1B2B1F))),
                     const SizedBox(height: 2),
                     const Text('Специалист техподдержки «Я ПОМОГУ!»',
-                        style: TextStyle(fontSize: 13, color: Color(0xFF475569))),
+                        style: TextStyle(fontSize: 13, color: Color(0xFF44503F))),
                   ]),
                 ),
               ]),
@@ -123,10 +123,10 @@ class _YpAcceptRequestState extends State<YpAcceptRequest> {
               Container(
                 width: double.infinity,
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                decoration: BoxDecoration(color: const Color(0xFFF1F5F9), borderRadius: BorderRadius.circular(8)),
+                decoration: BoxDecoration(color: const Color(0xFFF3FBE3), borderRadius: BorderRadius.circular(8)),
                 child: const Text(
                     'Он сможет видеть экран и управлять мышью и клавиатурой.\nЗакончить сеанс можно в любой момент.',
-                    style: TextStyle(fontSize: 13, color: Color(0xFF334155), height: 1.4)),
+                    style: TextStyle(fontSize: 13, color: Color(0xFF44503F), height: 1.4)),
               ),
               const Spacer(),
               Row(children: [
@@ -134,8 +134,8 @@ class _YpAcceptRequestState extends State<YpAcceptRequest> {
                   child: ElevatedButton(
                     onPressed: _answered ? null : () => _answer(true),
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF2563EB),
-                      foregroundColor: Colors.white,
+                      backgroundColor: YpColors.lime,
+                      foregroundColor: YpColors.onLime,
                       minimumSize: const Size.fromHeight(46),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                     ),
@@ -147,9 +147,9 @@ class _YpAcceptRequestState extends State<YpAcceptRequest> {
                   child: OutlinedButton(
                     onPressed: _answered ? null : () => _answer(false),
                     style: OutlinedButton.styleFrom(
-                      foregroundColor: const Color(0xFF0F172A),
+                      foregroundColor: const Color(0xFF1B2B1F),
                       minimumSize: const Size.fromHeight(46),
-                      side: const BorderSide(color: Color(0xFFCBD5E1)),
+                      side: const BorderSide(color: Color(0xFFCCD8B8)),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                     ),
                     child: const Text('Отклонить', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
@@ -159,7 +159,7 @@ class _YpAcceptRequestState extends State<YpAcceptRequest> {
               const SizedBox(height: 8),
               Center(
                 child: Text('Если не ответить, запрос отклонится через ${_left < 0 ? 0 : _left} с',
-                    style: const TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+                    style: const TextStyle(fontSize: 12, color: Color(0xFF5C685A))),
               ),
             ]),
           ),

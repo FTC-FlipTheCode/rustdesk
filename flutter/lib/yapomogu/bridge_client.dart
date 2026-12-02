@@ -25,9 +25,19 @@ class ContactResult {
 class DeviceStatus {
   final String status; // "pending", "confirmed", "rejected"
   final int? glpiContactId;
-  DeviceStatus({required this.status, this.glpiContactId});
-  factory DeviceStatus.fromJson(Map<String, dynamic> j) =>
-      DeviceStatus(status: j['status'] as String, glpiContactId: j['glpi_contact_id'] as int?);
+  // Sent for a confirmed device: who it belongs to (the agent's greeting and sidebar).
+  final String contactName;
+  final String companyName;
+  final String branchName;
+  DeviceStatus({required this.status, this.glpiContactId, this.contactName = '', this.companyName = '',
+      this.branchName = ''});
+  factory DeviceStatus.fromJson(Map<String, dynamic> j) => DeviceStatus(
+        status: j['status'] as String,
+        glpiContactId: j['glpi_contact_id'] as int?,
+        contactName: j['contact_name'] as String? ?? '',
+        companyName: j['company_name'] as String? ?? '',
+        branchName: j['branch_name'] as String? ?? '',
+      );
 }
 
 class AgentMessage {
