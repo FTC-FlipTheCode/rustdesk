@@ -70,6 +70,8 @@ class AgentController extends GetxController {
   bool _chatVisible = false;
   bool _closed = false;
   Timer? _reconnectTimer;
+  // A cancelled stream can still be waiting for its HTTP answer; only the latest one may report "open".
+  int _sseGen = 0;
 
   Timer? _pollTimer;
   StreamSubscription? _sseSub;
@@ -243,7 +245,10 @@ class AgentController extends GetxController {
   void connectSse() {
     _reconnectTimer?.cancel();
     _sseSub?.cancel();
-    _sseSub = sseClient.subscribe(peerId.value, onOpen: _onSseOpen).listen(
+    final gen = ++_sseGen;
+    _sseSub = sseClient.subscribe(peerId.value, onOpen: () {
+      if (gen == _sseGen && !_closed) _onSseOpen();
+    }).listen(
       handleEvent,
       onError: (_) => _onSseLost(),
       onDone: _onSseLost, // the bridge restarted: the stream just ends
@@ -254,6 +259,7 @@ class AgentController extends GetxController {
   void _onSseOpen() {
     online.value = true;
     fetchMissedMessages();
+    loadTickets(); // ticket events sent while offline are not replayed
   }
 
   void _onSseLost() {
@@ -423,6 +429,7 @@ class AgentController extends GetxController {
   @override
   void onClose() {
     _closed = true;
+    _sseGen++;
     _reconnectTimer?.cancel();
     stopPolling();
     _sysinfoTimer?.cancel();

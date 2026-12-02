@@ -11,22 +11,30 @@ import 'package:flutter_hbb/yapomogu/agent_controller.dart';
 /// Each subscribe gets its own stream, so a test can close it and watch the reconnect.
 class FakeSse extends SseClient {
   final streams = <StreamController<Map<String, dynamic>>>[];
+  final pendingOpens = <void Function()?>[];
   bool opens = true;
+  bool deferOpen = false; // the HTTP answer arrives later, via pendingOpens
   FakeSse() : super(baseUrl: 'http://test', httpClient: MockClient((_) async => http.Response('', 200)));
 
   @override
   Stream<Map<String, dynamic>> subscribe(String peerId, {void Function()? onOpen}) {
     final c = StreamController<Map<String, dynamic>>();
     streams.add(c);
-    if (opens) onOpen?.call();
+    if (deferOpen) {
+      pendingOpens.add(onOpen);
+    } else if (opens) {
+      onOpen?.call();
+    }
     return c.stream;
   }
 }
 
-/// Bridge: /messages returns [missed], everything else 200 {}.
+/// Bridge: /messages returns [missed], /tickets [], everything else 200 {}.
 MockClient _bridge(List<Map<String, dynamic>> missed, List<String> paths) => MockClient((req) async {
       paths.add(req.url.path);
-      final body = req.url.path.endsWith('/messages') ? missed : <String, dynamic>{};
+      final Object body = req.url.path.endsWith('/messages')
+          ? missed
+          : req.url.path.endsWith('/tickets') ? <Object>[] : <String, dynamic>{};
       return http.Response(jsonEncode(body), 200, headers: {'content-type': 'application/json'});
     });
 
@@ -99,6 +107,33 @@ void main() {
       await _settle();
       expect(sse.streams.length, 3);
       expect(ctrl.online.value, true);
+      ctrl.onClose();
+    });
+
+    test('a stream answered after close or after a newer connect does not mark the agent online', () async {
+      final sse = FakeSse()..deferOpen = true;
+      final ctrl = _ctrl(sse);
+      ctrl.connectSse();
+      ctrl.connectSse(); // e.g. reconnect while the first request is still pending
+      sse.pendingOpens.first?.call(); // the stale one answers
+      expect(ctrl.online.value, false);
+
+      sse.pendingOpens.last?.call();
+      expect(ctrl.online.value, true);
+
+      ctrl.online.value = false;
+      ctrl.connectSse();
+      ctrl.onClose();
+      sse.pendingOpens.last?.call();
+      expect(ctrl.online.value, false);
+    });
+
+    test('reloads tickets on every connect, since ticket events are not replayed', () async {
+      final paths = <String>[];
+      final ctrl = _ctrl(FakeSse(), paths: paths);
+      ctrl.connectSse();
+      await _settle();
+      expect(paths, contains('/api/device/p1/tickets'));
       ctrl.onClose();
     });
 
