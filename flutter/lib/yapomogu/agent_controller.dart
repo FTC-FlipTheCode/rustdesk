@@ -283,6 +283,11 @@ class AgentController extends GetxController {
     }
   }
 
+  int _firstTechnicianMessageAfter(int id) => messages.indexWhere((m) {
+        final other = m.id;
+        return other != null && other > id;
+      });
+
   /// The home page tells the controller whether the chat tab is on screen.
   void setChatVisible(bool visible) {
     _chatVisible = visible;
@@ -301,7 +306,14 @@ class AgentController extends GetxController {
   void _addTechnicianMessage(int? id, String content) {
     // A missed message fetched on reconnect can also arrive live before its ack lands.
     if (id != null && messages.any((m) => m.id == id)) return;
-    messages.add(ChatMessage(id: id, content: content, isOutgoing: true, time: _nowTime()));
+    final msg = ChatMessage(id: id, content: content, isOutgoing: true, time: _nowTime());
+    // A missed message fetched on reconnect goes before technician messages that are newer than it.
+    final newer = id == null ? -1 : _firstTechnicianMessageAfter(id);
+    if (newer < 0) {
+      messages.add(msg);
+    } else {
+      messages.insert(newer, msg);
+    }
     if (!_chatVisible) unreadChat.value++;
     if (id != null) {
       _lastMessageId = id > _lastMessageId ? id : _lastMessageId;

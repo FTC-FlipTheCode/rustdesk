@@ -165,6 +165,18 @@ void main() {
       ctrl.onClose();
     });
 
+    test('are placed in id order, before newer messages that arrived live first', () async {
+      final ctrl = _ctrl(FakeSse(), missed: [
+        {'id': 7, 'content': 'Перезагрузите ПК', 'created_at': '2026-12-02T10:00:00'},
+      ]);
+      ctrl.handleEvent({'type': 'message', 'id': 9, 'content': 'Получилось?'});
+      ctrl.connectSse();
+      await _settle();
+
+      expect(ctrl.messages.map((m) => m.id), [7, 9]);
+      ctrl.onClose();
+    });
+
     test('are not shown twice when the same message also arrives live', () async {
       final ctrl = _ctrl(FakeSse(), missed: [
         {'id': 7, 'content': 'Перезагрузите ПК', 'created_at': '2026-12-02T10:00:00'},

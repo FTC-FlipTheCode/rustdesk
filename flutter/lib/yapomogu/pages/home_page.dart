@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:window_manager/window_manager.dart';
 import '../agent_controller.dart';
 import 'package:flutter_hbb/common.dart' show gFFI;
 import 'package:flutter_hbb/yapomogu/pages/chat_page.dart';
@@ -15,19 +16,52 @@ class AgentHomePage extends StatefulWidget {
   State<AgentHomePage> createState() => _AgentHomePageState();
 }
 
-class _AgentHomePageState extends State<AgentHomePage> {
+class _AgentHomePageState extends State<AgentHomePage> with WindowListener {
   AgentTab _tab = AgentTab.home;
+  // Chat counts as read only while its tab is selected AND the window is in front of the client
+  // (not minimised, not hidden to the tray, not behind another app).
+  bool _windowActive = true;
 
-  /// Every tab switch goes through here, so the unread badge knows when the chat is on screen.
-  void _go(AgentTab tab) {
-    setState(() => _tab = tab);
-    Get.find<AgentController>().setChatVisible(tab == AgentTab.chat);
+  @override
+  void initState() {
+    super.initState();
+    windowManager.addListener(this);
+    windowManager.isFocused().then((focused) {
+      if (!mounted) return;
+      _windowActive = focused;
+      _syncChatVisible();
+    }).catchError((_) {});
   }
 
   @override
   void dispose() {
+    windowManager.removeListener(this);
     Get.find<AgentController>().setChatVisible(false);
     super.dispose();
+  }
+
+  void _syncChatVisible() =>
+      Get.find<AgentController>().setChatVisible(_tab == AgentTab.chat && _windowActive);
+
+  @override
+  void onWindowFocus() {
+    _windowActive = true;
+    _syncChatVisible();
+  }
+
+  @override
+  void onWindowBlur() {
+    _windowActive = false;
+    _syncChatVisible();
+  }
+
+  @override
+  void onWindowMinimize() => onWindowBlur();
+
+  /// Every tab switch goes through here, so the unread badge knows when the chat is on screen.
+  void _go(AgentTab tab) {
+    setState(() => _tab = tab);
+    _syncChatVisible();
   }
 
   @override
