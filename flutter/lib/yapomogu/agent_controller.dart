@@ -42,7 +42,11 @@ class AgentController extends GetxController {
     required this.sseClient,
     required this.getPeerId,
     this.collectSysinfo,
+    this.reconnectDelay = const Duration(seconds: 5),
   });
+
+  /// Pause before reopening the event stream after it dropped.
+  final Duration reconnectDelay;
 
   static const _sysinfoInterval = Duration(hours: 6);
   Timer? _sysinfoTimer;
@@ -59,6 +63,13 @@ class AgentController extends GetxController {
   final RxList<AgentTicket> tickets = <AgentTicket>[].obs;
   final RxBool ticketsLoading = false.obs;
   final RxString ticketsError = ''.obs;
+  /// The event stream to the bridge is open (sidebar "Подключён к серверу").
+  final RxBool online = false.obs;
+  /// Technician messages that arrived while the chat was not on screen.
+  final RxInt unreadChat = 0.obs;
+  bool _chatVisible = false;
+  bool _closed = false;
+  Timer? _reconnectTimer;
 
   Timer? _pollTimer;
   StreamSubscription? _sseSub;
@@ -230,16 +241,46 @@ class AgentController extends GetxController {
   }
 
   void connectSse() {
+    _reconnectTimer?.cancel();
     _sseSub?.cancel();
-    _sseSub = sseClient.subscribe(peerId.value).listen(
+    _sseSub = sseClient.subscribe(peerId.value, onOpen: _onSseOpen).listen(
       handleEvent,
-      onError: (_) {
-        // SSE disconnected — reconnect after 5s
-        Future.delayed(const Duration(seconds: 5), () {
-          if (step.value == SetupStep.confirmed) connectSse();
-        });
-      },
+      onError: (_) => _onSseLost(),
+      onDone: _onSseLost, // the bridge restarted: the stream just ends
+      cancelOnError: true, // so an error is not followed by onDone (one reconnect, not two)
     );
+  }
+
+  void _onSseOpen() {
+    online.value = true;
+    fetchMissedMessages();
+  }
+
+  void _onSseLost() {
+    online.value = false;
+    _reconnectTimer?.cancel();
+    if (_closed) return;
+    _reconnectTimer = Timer(reconnectDelay, () {
+      if (!_closed && step.value == SetupStep.confirmed) connectSse();
+    });
+  }
+
+  /// Technician messages the bridge kept while the agent was offline or reconnecting.
+  Future<void> fetchMissedMessages() async {
+    try {
+      final missed = await bridgeClient.getMessages(peerId.value, since: _lastMessageId);
+      for (final m in missed) {
+        _addTechnicianMessage(m.id, m.content);
+      }
+    } catch (_) {
+      // the next reconnect tries again
+    }
+  }
+
+  /// The home page tells the controller whether the chat tab is on screen.
+  void setChatVisible(bool visible) {
+    _chatVisible = visible;
+    if (visible) unreadChat.value = 0;
   }
 
   /// One SSE event: a technician's chat message, or a ticket status change.
@@ -248,9 +289,14 @@ class AgentController extends GetxController {
       onTicketEvent(AgentTicket.fromJson(event['ticket'] as Map<String, dynamic>), created: event['created'] == true);
       return;
     }
-    final content = event['content'] as String? ?? '';
-    final id = event['id'] as int?;
+    _addTechnicianMessage(event['id'] as int?, event['content'] as String? ?? '');
+  }
+
+  void _addTechnicianMessage(int? id, String content) {
+    // A missed message fetched on reconnect can also arrive live before its ack lands.
+    if (id != null && messages.any((m) => m.id == id)) return;
     messages.add(ChatMessage(id: id, content: content, isOutgoing: true, time: _nowTime()));
+    if (!_chatVisible) unreadChat.value++;
     if (id != null) {
       _lastMessageId = id > _lastMessageId ? id : _lastMessageId;
       bridgeClient.ackMessage(peerId.value, id).catchError((_) {});
@@ -376,6 +422,8 @@ class AgentController extends GetxController {
 
   @override
   void onClose() {
+    _closed = true;
+    _reconnectTimer?.cancel();
     stopPolling();
     _sysinfoTimer?.cancel();
     _sseSub?.cancel();

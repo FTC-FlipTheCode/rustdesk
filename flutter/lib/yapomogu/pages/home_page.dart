@@ -18,13 +18,25 @@ class AgentHomePage extends StatefulWidget {
 class _AgentHomePageState extends State<AgentHomePage> {
   AgentTab _tab = AgentTab.home;
 
+  /// Every tab switch goes through here, so the unread badge knows when the chat is on screen.
+  void _go(AgentTab tab) {
+    setState(() => _tab = tab);
+    Get.find<AgentController>().setChatVisible(tab == AgentTab.chat);
+  }
+
+  @override
+  void dispose() {
+    Get.find<AgentController>().setChatVisible(false);
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final ctrl = Get.find<AgentController>();
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
       body: Row(children: [
-        _Sidebar(currentTab: _tab, onTabChange: (t) => setState(() => _tab = t)),
+        _Sidebar(currentTab: _tab, onTabChange: _go),
         Expanded(child: _content(ctrl)),
       ]),
     );
@@ -32,10 +44,10 @@ class _AgentHomePageState extends State<AgentHomePage> {
 
   Widget _content(AgentController ctrl) {
     switch (_tab) {
-      case AgentTab.home:  return _HomeContent(ctrl: ctrl, onGoChat: () => setState(() => _tab = AgentTab.chat),
-          onGoTickets: () => setState(() => _tab = AgentTab.tickets));
+      case AgentTab.home:  return _HomeContent(ctrl: ctrl, onGoChat: () => _go(AgentTab.chat),
+          onGoTickets: () => _go(AgentTab.tickets));
       case AgentTab.chat:  return const ChatPage();
-      case AgentTab.tickets: return TicketsPage(onOpenChat: () => setState(() => _tab = AgentTab.chat));
+      case AgentTab.tickets: return TicketsPage(onOpenChat: () => _go(AgentTab.chat));
       case AgentTab.sysinfo: return const SysinfoPage();
     }
   }
@@ -73,7 +85,7 @@ class _Sidebar extends StatelessWidget {
             child: Obx(() => Column(children: [
               _navItem(AgentTab.home, '🏠', 'Главная'),
               _navItem(AgentTab.chat, '💬', 'Чат с IT отделом',
-                badge: ctrl.messages.where((m) => m.isOutgoing && m.id != null).length),
+                badge: ctrl.unreadChat.value),
               _navItem(AgentTab.tickets, '📋', 'Мои заявки',
                 badge: ctrl.tickets.where((t) => t.awaitsConfirmation).length),
               _navItem(AgentTab.sysinfo, '💻', 'Информация о системе'),
@@ -84,11 +96,13 @@ class _Sidebar extends StatelessWidget {
         Container(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
           decoration: const BoxDecoration(border: Border(top: BorderSide(color: Color(0x12FFFFFF)))),
-          child: Row(children: [
-            Container(width: 7, height: 7, decoration: const BoxDecoration(shape: BoxShape.circle, color: Color(0xFF22C55E))),
+          child: Obx(() => Row(children: [
+            Container(width: 7, height: 7, decoration: BoxDecoration(shape: BoxShape.circle,
+                color: ctrl.online.value ? const Color(0xFF22C55E) : const Color(0xFFF59E0B))),
             const SizedBox(width: 6),
-            const Text('Подключён к серверу', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
-          ]),
+            Expanded(child: Text(ctrl.online.value ? 'Подключён к серверу' : 'Нет связи с сервером, переподключаемся…',
+                style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)))),
+          ])),
         ),
       ]),
     );
