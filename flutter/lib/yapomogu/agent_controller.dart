@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
@@ -52,10 +53,19 @@ class AgentController extends GetxController {
     required this.getPeerId,
     this.collectSysinfo,
     this.reconnectDelay = const Duration(seconds: 5),
-  });
+    this.reconnectJitter = const Duration(seconds: 55),
+    Random? random,
+  }) : _random = random ?? Random();
 
-  /// Pause before reopening the event stream after it dropped.
+  /// Pause before reopening the event stream after it dropped: [reconnectDelay] plus a random
+  /// share of [reconnectJitter]. When the bridge restarts every agent loses its stream at the same
+  /// moment; the spread keeps ~4000 agents from reconnecting (and reloading tickets) in one second.
   final Duration reconnectDelay;
+  final Duration reconnectJitter;
+  final Random _random;
+
+  Duration nextReconnectDelay() => reconnectDelay +
+      Duration(milliseconds: (_random.nextDouble() * reconnectJitter.inMilliseconds).round());
 
   static const _sysinfoInterval = Duration(hours: 6);
   Timer? _sysinfoTimer;
@@ -297,7 +307,7 @@ class AgentController extends GetxController {
     online.value = false;
     _reconnectTimer?.cancel();
     if (_closed) return;
-    _reconnectTimer = Timer(reconnectDelay, () {
+    _reconnectTimer = Timer(nextReconnectDelay(), () {
       if (!_closed && step.value == SetupStep.confirmed) connectSse();
     });
   }

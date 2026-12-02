@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -45,6 +46,7 @@ AgentController _ctrl(FakeSse sse, {List<Map<String, dynamic>> missed = const []
     sseClient: sse,
     getPeerId: () async => 'p1',
     reconnectDelay: Duration.zero,
+    reconnectJitter: Duration.zero,
   );
   c.peerId.value = 'p1';
   c.step.value = SetupStep.confirmed;
@@ -148,6 +150,23 @@ void main() {
     });
   });
 
+  group('reconnect spread', () {
+    AgentController withJitter(double roll) => AgentController(
+          bridgeClient: BridgeClient(baseUrl: 'http://test', httpClient: _bridge(const [], [])),
+          sseClient: FakeSse(),
+          getPeerId: () async => 'p1',
+          reconnectDelay: const Duration(seconds: 5),
+          reconnectJitter: const Duration(seconds: 55),
+          random: _FixedRandom(roll),
+        );
+
+    test('waits the base delay plus a random share of the jitter', () {
+      expect(withJitter(0).nextReconnectDelay(), const Duration(seconds: 5));
+      expect(withJitter(0.5).nextReconnectDelay(), const Duration(milliseconds: 32500));
+      expect(withJitter(0.999999).nextReconnectDelay().inSeconds, 59);
+    });
+  });
+
   group('messages sent while the agent was offline', () {
     test('are fetched on connect, acked and counted as unread', () async {
       final paths = <String>[];
@@ -217,4 +236,15 @@ void main() {
       await silent.close();
     });
   });
+}
+
+class _FixedRandom implements Random {
+  final double value;
+  _FixedRandom(this.value);
+  @override
+  double nextDouble() => value;
+  @override
+  int nextInt(int max) => (value * max).floor();
+  @override
+  bool nextBool() => value >= .5;
 }
