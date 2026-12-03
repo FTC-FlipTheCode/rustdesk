@@ -8,6 +8,9 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  # Builds moved from the public fork (runs up to 29) to the private repo yapomogu-agent, whose
+  # run_number restarts at 1. Auto-update only installs a higher build, so numbers continue at 100+.
+  YP_BUILD_OFFSET: "100"
   # vcpkg removed its x-gha backend (the log said so and every build recompiled ~13 min of C/C++
   # libraries); packages now go to a plain folder kept with actions/cache.
   VCPKG_BINARY_SOURCES: "clear;files,C:\\vcpkg-bincache,readwrite"
@@ -226,8 +229,12 @@ jobs:
         run: pushd flutter && flutter pub get && popd
 
       - name: Stamp agent build number
+        id: build
         shell: bash
-        run: echo "const int kYpBuild = ${{ github.run_number }};" > flutter/lib/yapomogu/build_info.dart
+        run: |
+          n=$(( ${{ github.run_number }} + YP_BUILD_OFFSET ))
+          echo "n=$n" >> $GITHUB_OUTPUT
+          echo "const int kYpBuild = $n;" > flutter/lib/yapomogu/build_info.dart
 
       - name: Build portable .exe
         shell: bash
@@ -243,12 +250,12 @@ jobs:
 
       - name: Name the exe by build number
         shell: bash
-        run: mv rustdesk-*-install.exe "yapomogu-agent-${{ github.run_number }}.exe"
+        run: mv rustdesk-*-install.exe "yapomogu-agent-${{ steps.build.outputs.n }}.exe"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: yapomogu-agent-${{ github.run_number }}-${{ steps.version.outputs.ver }}
+          name: yapomogu-agent-${{ steps.build.outputs.n }}-${{ steps.version.outputs.ver }}
           path: yapomogu-agent-*.exe
           retention-days: 30
 
