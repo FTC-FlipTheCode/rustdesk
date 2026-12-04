@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 
+import 'agent_secret.dart';
+
 class CompanyInfo {
   final int entityId;
   final String companyName;
@@ -111,19 +113,27 @@ class BridgeException implements Exception {
   String toString() => 'BridgeException($statusCode): $detail';
 }
 
+/// The bridge does not accept the stored agent secret (an admin reset it): enrol again (task 17).
+class AgentSecretRejected implements Exception {}
+
 class BridgeClient {
   final String baseUrl;
   final http.Client _http;
 
-  BridgeClient({required this.baseUrl, http.Client? httpClient})
-      : _http = httpClient ?? http.Client();
+  /// X-Agent-Secret for every request keyed by the peer id (task 17); empty before enrolment.
+  final Future<Map<String, String>> Function() _secretHeaders;
 
-  Map<String, String> get _headers => {'Content-Type': 'application/json'};
+  BridgeClient({required this.baseUrl, http.Client? httpClient, Future<Map<String, String>> Function()? secretHeaders})
+      : _http = httpClient ?? http.Client(),
+        _secretHeaders = secretHeaders ?? AgentSecret.headers;
+
+  Future<Map<String, String>> _h([String contentType = 'application/json']) async =>
+      {'Content-Type': contentType, ...await _secretHeaders()};
 
   Future<Map<String, dynamic>> _post(String path, Map<String, dynamic> body) async {
     final resp = await _http.post(
       Uri.parse('$baseUrl$path'),
-      headers: _headers,
+      headers: await _h(),
       body: jsonEncode(body),
     );
     if (resp.statusCode >= 400) {
@@ -141,7 +151,7 @@ class BridgeClient {
   }
 
   Future<Map<String, dynamic>> _get(String path) async {
-    final resp = await _http.get(Uri.parse('$baseUrl$path'), headers: _headers);
+    final resp = await _http.get(Uri.parse('$baseUrl$path'), headers: await _h());
     final data = jsonDecode(resp.body);
     if (resp.statusCode >= 400) throw BridgeException(resp.statusCode, (data is Map ? data['detail'] : resp.body).toString());
     return data as Map<String, dynamic>;
@@ -179,7 +189,7 @@ class BridgeClient {
   Future<List<AgentMessage>> getMessages(String peerId, {int since = 0}) async {
     final resp = await _http.get(
       Uri.parse('$baseUrl/api/device/$peerId/messages?since=$since'),
-      headers: _headers,
+      headers: await _h(),
     );
     if (resp.statusCode >= 400) throw BridgeException(resp.statusCode, resp.body);
     final list = jsonDecode(resp.body) as List<dynamic>;
@@ -190,7 +200,7 @@ class BridgeClient {
   Future<void> reportHealth(String peerId, Map<String, dynamic> health) async {
     final resp = await _http.post(
       Uri.parse('$baseUrl/api/device/$peerId/health'),
-      headers: _headers,
+      headers: await _h(),
       body: jsonEncode(health),
     );
     if (resp.statusCode >= 400) throw BridgeException(resp.statusCode, resp.body);
@@ -200,7 +210,7 @@ class BridgeClient {
   Future<void> reportSysinfo(String peerId, Map<String, dynamic> report) async {
     final resp = await _http.post(
       Uri.parse('$baseUrl/api/device/$peerId/sysinfo'),
-      headers: _headers,
+      headers: await _h(),
       body: jsonEncode(report),
     );
     if (resp.statusCode >= 400) {
@@ -213,7 +223,7 @@ class BridgeClient {
   }
 
   Future<List<AgentTicket>> getTickets(String peerId) async {
-    final resp = await _http.get(Uri.parse('$baseUrl/api/device/$peerId/tickets'), headers: _headers);
+    final resp = await _http.get(Uri.parse('$baseUrl/api/device/$peerId/tickets'), headers: await _h());
     if (resp.statusCode >= 400) throw BridgeException(resp.statusCode, resp.body);
     final list = jsonDecode(utf8.decode(resp.bodyBytes)) as List<dynamic>;
     return list.map((e) => AgentTicket.fromJson(e as Map<String, dynamic>)).toList();
@@ -229,13 +239,13 @@ class BridgeClient {
 
   Future<void> sendScreenshot(String peerId, Uint8List png) async {
     final resp = await _http.post(Uri.parse('$baseUrl/api/device/$peerId/screenshot'),
-        headers: {'Content-Type': 'image/png'}, body: png);
+        headers: await _h('image/png'), body: png);
     if (resp.statusCode >= 400) throw BridgeException(resp.statusCode, resp.body);
   }
 
   /// Staff name for a technician's RustDesk ID, or null when the panel does not know it.
   Future<String?> technicianName(String peerId, String rustdeskId) async {
-    final resp = await _http.get(Uri.parse('$baseUrl/api/device/$peerId/technician/$rustdeskId'), headers: _headers);
+    final resp = await _http.get(Uri.parse('$baseUrl/api/device/$peerId/technician/$rustdeskId'), headers: await _h());
     if (resp.statusCode != 200) return null;
     return (jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>)['name'] as String?;
   }
@@ -246,7 +256,7 @@ class BridgeClient {
 
   /// The build to install, or null when this one is current (HTTP 204).
   Future<AgentUpdate?> checkUpdate(String peerId, int build) async {
-    final resp = await _http.get(Uri.parse('$baseUrl/api/device/$peerId/update?build=$build'), headers: _headers);
+    final resp = await _http.get(Uri.parse('$baseUrl/api/device/$peerId/update?build=$build'), headers: await _h());
     if (resp.statusCode == 204) return null;
     if (resp.statusCode >= 400) throw BridgeException(resp.statusCode, resp.body);
     return AgentUpdate.fromJson(jsonDecode(resp.body) as Map<String, dynamic>);
@@ -260,7 +270,7 @@ class BridgeClient {
 
   /// The agent's one-time secret, or null when it already has one (409) or the device is not confirmed yet.
   Future<String?> enroll(String peerId) async {
-    final resp = await _http.post(Uri.parse('$baseUrl/api/device/$peerId/enroll'), headers: _headers);
+    final resp = await _http.post(Uri.parse('$baseUrl/api/device/$peerId/enroll'), headers: const {'Content-Type': 'application/json'});
     if (resp.statusCode == 409 || resp.statusCode == 404) return null;
     if (resp.statusCode >= 400) throw BridgeException(resp.statusCode, resp.body);
     return (jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>)['agent_secret'] as String?;
@@ -269,8 +279,9 @@ class BridgeClient {
   /// Unattended-access state, or null when the bridge does not accept this secret.
   Future<AccessState?> fetchAccess(String peerId, String agentSecret) async {
     final resp = await _http.get(Uri.parse('$baseUrl/api/device/$peerId/access'),
-        headers: {..._headers, 'X-Agent-Secret': agentSecret});
-    if (resp.statusCode == 401 || resp.statusCode == 403 || resp.statusCode == 404) return null;
+        headers: {'Content-Type': 'application/json', 'X-Agent-Secret': agentSecret});
+    if (resp.statusCode == 403) throw AgentSecretRejected();
+    if (resp.statusCode == 401 || resp.statusCode == 404) return null;
     if (resp.statusCode >= 400) throw BridgeException(resp.statusCode, resp.body);
     return AccessState.fromJson(jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>);
   }
@@ -279,7 +290,7 @@ class BridgeClient {
   /// service is already enrolled (409) or the bridge does not accept this secret.
   Future<String?> serviceToken(String peerId, String agentSecret) async {
     final resp = await _http.post(Uri.parse('$baseUrl/api/device/$peerId/service/token'),
-        headers: {..._headers, 'X-Agent-Secret': agentSecret});
+        headers: {'Content-Type': 'application/json', 'X-Agent-Secret': agentSecret});
     if ([401, 403, 404, 409].contains(resp.statusCode)) return null;
     if (resp.statusCode >= 400) throw BridgeException(resp.statusCode, resp.body);
     return (jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>)['token'] as String?;

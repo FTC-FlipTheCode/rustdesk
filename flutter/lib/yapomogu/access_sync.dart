@@ -1,16 +1,13 @@
 import 'dart:async';
 
-import 'package:shared_preferences/shared_preferences.dart';
-
 import 'access_policy.dart';
+import 'agent_secret.dart';
 import 'bridge_client.dart';
 
 // [agent] Unattended access: once an hour ask the bridge whether technicians may connect without the
 // client pressing «Принять». The bridge derives and rotates the password; this agent only applies it to
-// RustDesk. The one-time agent secret that proves this computer to the bridge lives in SharedPreferences;
-// the password itself is never written by us.
-
-const _kAgentSecretKey = 'yp_agent_secret';
+// RustDesk. The one-time agent secret that proves this computer to the bridge lives in SharedPreferences
+// (agent_secret.dart); the password itself is never written by us.
 
 class AccessSync {
   final BridgeClient bridge;
@@ -41,15 +38,19 @@ class AccessSync {
     _busy = true;
     try {
       final peerId = await getPeerId();
-      final prefs = await SharedPreferences.getInstance();
-      var secret = prefs.getString(_kAgentSecretKey);
-      if (secret == null) {
-        secret = await bridge.enroll(peerId);
-        if (secret == null) return; // not confirmed yet, or enrolled before: try again later
-        await prefs.setString(_kAgentSecretKey, secret);
-      }
+      var secret = await _secret(peerId);
+      if (secret == null) return; // not confirmed yet, or enrolled before: try again later
       await _serviceToken(peerId, secret);
-      final state = await bridge.fetchAccess(peerId, secret);
+      AccessState? state;
+      try {
+        state = await bridge.fetchAccess(peerId, secret);
+      } on AgentSecretRejected {
+        // An admin let this agent enrol again (it was reinstalled, or its key leaked): take a new key now.
+        await AgentSecret.forget();
+        secret = await _secret(peerId);
+        if (secret == null) return;
+        state = await bridge.fetchAccess(peerId, secret);
+      }
       if (state == null) return;
       await apply(planFor(unattended: state.unattended, password: state.password));
     } catch (_) {
@@ -57,6 +58,14 @@ class AccessSync {
     } finally {
       _busy = false;
     }
+  }
+
+  Future<String?> _secret(String peerId) async {
+    final stored = await AgentSecret.get();
+    if (stored != null) return stored;
+    final secret = await bridge.enroll(peerId);
+    if (secret != null) await AgentSecret.save(secret);
+    return secret;
   }
 
   Future<void> _serviceToken(String peerId, String secret) async {

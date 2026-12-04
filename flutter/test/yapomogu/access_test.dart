@@ -5,6 +5,7 @@ import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_hbb/yapomogu/access_policy.dart';
 import 'package:flutter_hbb/yapomogu/access_sync.dart';
+import 'package:flutter_hbb/yapomogu/agent_secret.dart';
 import 'package:flutter_hbb/yapomogu/bridge_client.dart';
 
 http.Response _json(Object body, [int status = 200]) => http.Response.bytes(utf8.encode(jsonEncode(body)), status,
@@ -41,7 +42,7 @@ void main() {
       expect(await client.enroll('p1'), isNull);
     });
 
-    test('fetchAccess sends the secret and parses the state; null when refused', () async {
+    test('fetchAccess sends the secret and parses the state; a rejected secret is reported', () async {
       var status = 200;
       final client = BridgeClient(baseUrl: 'http://test', httpClient: MockClient((req) async {
         expect(req.url.path, '/api/device/p1/access');
@@ -51,12 +52,35 @@ void main() {
       final state = await client.fetchAccess('p1', 's3cret');
       expect(state!.unattended, isTrue);
       expect(state.password, 'pw-123');
-      status = 403;
+      status = 401;
       expect(await client.fetchAccess('p1', 's3cret'), isNull);
+      status = 403;
+      expect(() => client.fetchAccess('p1', 's3cret'), throwsA(isA<AgentSecretRejected>()));
     });
   });
 
   group('AccessSync', () {
+    setUp(AgentSecret.clearCache);
+
+    test('takes a new secret at once when an admin reset the old one (task 17)', () async {
+      SharedPreferences.setMockInitialValues({'yp_agent_secret': 'old'});
+      final plans = <AccessPlan>[];
+      final client = BridgeClient(baseUrl: 'http://test', httpClient: MockClient((req) async {
+        if (req.url.path == '/api/device/p1/enroll') return _json({'agent_secret': 'new'});
+        if (req.url.path == '/api/device/p1/service/token') return _json({'detail': 'already_enrolled'}, 409);
+        return req.headers['X-Agent-Secret'] == 'new'
+            ? _json({'unattended': true, 'password': 'pw-1'})
+            : _json({'detail': 'bad_agent_secret'}, 403);
+      }));
+      final sync = AccessSync(bridge: client, getPeerId: () async => 'p1', apply: (p) async => plans.add(p));
+
+      await sync.sync();
+
+      expect(plans.single.permanentPassword, 'pw-1');
+      expect((await SharedPreferences.getInstance()).getString('yp_agent_secret'), 'new');
+      expect(await AgentSecret.get(), 'new');
+    });
+
     test('enrolls once, keeps the secret and applies the plan each round', () async {
       SharedPreferences.setMockInitialValues({});
       var enrolls = 0;
