@@ -28,4 +28,41 @@ void main() {
     expect(parseSysinfoReport('not json'), isNull);
     expect(parseSysinfoReport(''), isNull);
   });
+
+  group('sysInfoFromReport (page "Мой компьютер")', () {
+    final now = DateTime(2026, 12, 5, 12);
+    final report = parseSysinfoReport('{"hostname":"DESKTOP-M7OB86O","os":"Майкрософт Windows 10 Pro 10.0.19045",'
+        '"cpu":"Intel(R) Xeon(R) CPU E5-2670 v3 @ 2.30GHz","ram_total_gb":15.8,"ram_used_gb":9.5,'
+        '"disks":[{"name":"D","total_gb":931,"free_gb":800},{"name":"C","total_gb":238.4,"free_gb":34.2}],'
+        '"ip":"26.114.10.22","last_boot":"2026-12-05T09:25:18"}');
+
+    test('formats Russian text in Dart and reads the C: disk share', () {
+      final s = sysInfoFromReport(report, '111257192', now);
+      expect(s.ram, '9,5 ГБ из 15,8 ГБ');
+      expect(s.disk, '34 ГБ из 238 ГБ (14% свободно)');
+      expect(s.diskFreePercent, closeTo(0.1435, 0.001));
+      expect(s.lastBoot, '05.12.2026 09:25');
+      expect(s.os, 'Майкрософт Windows 10 Pro 10.0.19045');
+    });
+
+    test('14% free is "almost full", not the old 50% fallback "ok"', () {
+      final s = sysInfoFromReport(report, 'id', now);
+      expect(s.health.first.severity, HealthSeverity.err);
+      expect(s.health.first.title, 'Диск C: почти заполнен');
+      expect(s.health.map((h) => h.title), contains('Компьютер перезагружался недавно'));
+    });
+
+    test('long uptime is reported', () {
+      final h = computeHealth(0.5, DateTime(2026, 11, 20), now);
+      expect(h.map((i) => i.severity), [HealthSeverity.ok, HealthSeverity.warn]);
+      expect(h.last.subtitle, 'Последняя перезагрузка 15 дн. назад');
+    });
+
+    test('no report: dashes and no made-up checks', () {
+      final s = sysInfoFromReport(null, 'id', now);
+      expect([s.computerName, s.ram, s.disk, s.lastBoot], ['—', '—', '—', '—']);
+      expect(s.diskFreePercent, isNull);
+      expect(s.health, isEmpty);
+    });
+  });
 }

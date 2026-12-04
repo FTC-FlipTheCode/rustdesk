@@ -14,7 +14,7 @@ $ip = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.InterfaceAlias -
   hostname = $cs.Name; os = "$($os.Caption) $($os.Version)"; cpu = "$($cpu.Name)".Trim(); cpu_cores = [int]$cpu.NumberOfCores
   ram_total_gb = [math]::Round($os.TotalVisibleMemorySize / 1MB, 1)
   ram_used_gb = [math]::Round(($os.TotalVisibleMemorySize - $os.FreePhysicalMemory) / 1MB, 1)
-  disks = $disks; ip = "$ip"; last_boot = $os.LastBootUpTime.ToString('s')
+  disks = $disks; ip = "$ip"; last_boot = if ($os) { $os.LastBootUpTime.ToString('s') }
 } | ConvertTo-Json -Depth 3 -Compress
 ''';
 
@@ -58,10 +58,10 @@ class SysInfo {
   final String computerName;
   final String os;
   final String cpu;
-  final String ram; // "8.0 ГБ из 16.0 ГБ"
+  final String ram; // "8,0 ГБ из 16,0 ГБ"
   final String ip;
   final String disk; // "82 ГБ из 256 ГБ (32% свободно)"
-  final double diskFreePercent; // 0.0–1.0
+  final double? diskFreePercent; // 0.0–1.0, null when unknown
   final String lastBoot;
   final String peerId;
   final List<HealthItem> health;
@@ -89,74 +89,84 @@ class SysinfoCollector {
       final result = await Process.run(
         'powershell', ['-NoProfile', '-NonInteractive', '-Command', _reportScript],
         stdoutEncoding: utf8,
-      );
+      ).timeout(const Duration(seconds: 60));
       return parseSysinfoReport(result.stdout.toString().trim());
     } catch (_) {
       return null;
     }
   }
 
-  Future<SysInfo> collect(String peerId) async {
-    final results = await Future.wait([
-      _ps('(Get-WmiObject Win32_ComputerSystem).Name'),
-      _ps('[System.Environment]::OSVersion.VersionString'),
-      _ps('(Get-WmiObject Win32_Processor).Name'),
-      _ps('\$os=Get-WmiObject Win32_OperatingSystem; "{0:N1} ГБ из {1:N1} ГБ" -f ((\$os.TotalVisibleMemorySize - \$os.FreePhysicalMemory)/1MB), (\$os.TotalVisibleMemorySize/1MB)'),
-      _ps('(Get-NetIPAddress -AddressFamily IPv4 | Where-Object {\$_.InterfaceAlias -notlike "*Loopback*"} | Select-Object -First 1).IPAddress'),
-      _ps('\$d=Get-PSDrive C; \$free=\$d.Free; \$total=\$d.Free+\$d.Used; \$pct=[math]::Round(\$free/\$total*100); "{0:N0} ГБ из {1:N0} ГБ (\$pct% свободно)" -f (\$free/1GB), (\$total/1GB)'),
-      _ps('((Get-PSDrive C).Free/((Get-PSDrive C).Free+(Get-PSDrive C).Used))'),
-      _ps('[System.Management.ManagementDateTimeConverter]::ToDateTime((Get-WmiObject Win32_OperatingSystem).LastBootUpTime)'),
-    ]);
+  /// "My computer" page: the same UTF-8 JSON report as the bridge gets. Text is formatted here, not by
+  /// PowerShell: its console output is in the OEM code page and its numbers/dates follow the Windows
+  /// locale ("0,14", "5 декабря 2026 г."), which garbled the page and broke the disk/reboot checks.
+  Future<SysInfo> collect(String peerId) async =>
+      sysInfoFromReport(await collectReport(), peerId, DateTime.now());
+}
 
-    final freePercent = double.tryParse(results[6].trim()) ?? 0.5;
-    final health = _computeHealth(freePercent, results[7]);
+String _gb(double v, {int digits = 1}) => v.toStringAsFixed(digits).replaceAll('.', ',');
 
-    return SysInfo(
-      computerName: results[0].trim(),
-      os: results[1].trim(),
-      cpu: results[2].trim(),
-      ram: results[3].trim(),
-      ip: results[4].trim(),
-      disk: results[5].trim(),
-      diskFreePercent: freePercent,
-      lastBoot: results[7].trim(),
-      peerId: peerId,
-      health: health,
-    );
+/// Page model from a [parseSysinfoReport] map (null when PowerShell failed: dashes, no checks).
+SysInfo sysInfoFromReport(Map<String, dynamic>? r, String peerId, DateTime now) {
+  String text(String key) {
+    final v = (r?[key] ?? '').toString().trim();
+    return v.isEmpty ? '—' : v;
   }
 
-  Future<String> _ps(String command) async {
-    try {
-      final result = await Process.run('powershell', ['-NoProfile', '-NonInteractive', '-Command', command]);
-      return result.stdout.toString().trim();
-    } catch (_) {
-      return '—';
-    }
-  }
+  final ramTotal = r == null ? 0.0 : _num(r['ram_total_gb']);
+  final ramUsed = r == null ? 0.0 : _num(r['ram_used_gb']);
+  final ram = ramTotal > 0 ? '${_gb(ramUsed)} ГБ из ${_gb(ramTotal)} ГБ' : '—';
 
-  List<HealthItem> _computeHealth(double diskFreePercent, String lastBootStr) {
-    final items = <HealthItem>[];
+  final disks = (r?['disks'] as List?)?.whereType<Map>().toList() ?? const <Map>[];
+  final c = disks.firstWhere((d) => '${d['name']}'.toUpperCase() == 'C', orElse: () => const {});
+  final total = _num(c['total_gb']);
+  final free = _num(c['free_gb']);
+  final double? freeShare = total > 0 ? (free / total).clamp(0.0, 1.0).toDouble() : null;
+  final disk = freeShare == null
+      ? '—'
+      : '${_gb(free, digits: 0)} ГБ из ${_gb(total, digits: 0)} ГБ (${(freeShare * 100).round()}% свободно)';
 
-    // Disk check
-    if (diskFreePercent < 0.15) {
+  final boot = r?['last_boot'] == null ? null : DateTime.tryParse('${r!['last_boot']}');
+  String two(int n) => n.toString().padLeft(2, '0');
+  final lastBoot = boot == null
+      ? '—'
+      : '${two(boot.day)}.${two(boot.month)}.${boot.year} ${two(boot.hour)}:${two(boot.minute)}';
+
+  return SysInfo(
+    computerName: text('hostname'),
+    os: text('os'),
+    cpu: text('cpu'),
+    ram: ram,
+    ip: text('ip'),
+    disk: disk,
+    diskFreePercent: freeShare,
+    lastBoot: lastBoot,
+    peerId: peerId,
+    health: computeHealth(freeShare, boot, now),
+  );
+}
+
+/// Checks for the page; a value that could not be read gives no check rather than a false "ok".
+List<HealthItem> computeHealth(double? diskFreeShare, DateTime? lastBoot, DateTime now) {
+  final items = <HealthItem>[];
+
+  if (diskFreeShare != null) {
+    if (diskFreeShare < 0.15) {
       items.add(HealthItem(severity: HealthSeverity.err, title: 'Диск C: почти заполнен', subtitle: 'Свободно менее 15%'));
-    } else if (diskFreePercent < 0.25) {
+    } else if (diskFreeShare < 0.25) {
       items.add(HealthItem(severity: HealthSeverity.warn, title: 'Диск C: заканчивается место', subtitle: 'Свободно менее 25%'));
     } else {
       items.add(HealthItem(severity: HealthSeverity.ok, title: 'Место на диске в норме'));
     }
-
-    // Uptime check
-    final boot = DateTime.tryParse(lastBootStr);
-    if (boot != null) {
-      final days = DateTime.now().difference(boot).inDays;
-      if (days > 7) {
-        items.add(HealthItem(severity: HealthSeverity.warn, title: 'Давно не перезагружался', subtitle: 'Последняя перезагрузка $days дней назад'));
-      } else {
-        items.add(HealthItem(severity: HealthSeverity.ok, title: 'Компьютер перезагружался недавно'));
-      }
-    }
-
-    return items;
   }
+
+  if (lastBoot != null) {
+    final days = now.difference(lastBoot).inDays;
+    if (days > 7) {
+      items.add(HealthItem(severity: HealthSeverity.warn, title: 'Давно не перезагружался', subtitle: 'Последняя перезагрузка $days дн. назад'));
+    } else {
+      items.add(HealthItem(severity: HealthSeverity.ok, title: 'Компьютер перезагружался недавно'));
+    }
+  }
+
+  return items;
 }

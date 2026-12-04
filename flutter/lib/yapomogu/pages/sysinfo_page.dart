@@ -25,8 +25,10 @@ class _SysinfoPageState extends State<SysinfoPage> {
     try {
       final ctrl = Get.find<AgentController>();
       final info = await SysinfoCollector().collect(ctrl.peerId.value);
+      if (!mounted) return;
       setState(() { _info = info; _loading = false; });
     } catch (e) {
+      if (!mounted) return;
       setState(() { _error = e.toString(); _loading = false; });
     }
   }
@@ -106,18 +108,24 @@ class _SysinfoPageState extends State<SysinfoPage> {
         const Text('ДИСК C:', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Color(0xFF5C685A), letterSpacing: .5)),
         const SizedBox(height: 6),
         Text(s.disk, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Color(0xFF1B2B1F))),
-        const SizedBox(height: 8),
-        ClipRRect(
-          borderRadius: BorderRadius.circular(3),
-          child: LinearProgressIndicator(
-            value: 1 - s.diskFreePercent,
-            minHeight: 6,
-            backgroundColor: const Color(0xFFDEE8CB),
-            valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFF107031)),
+        if (s.diskFreePercent != null) ...[
+          const SizedBox(height: 8),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(3),
+            child: LinearProgressIndicator(
+              value: 1 - s.diskFreePercent!,
+              minHeight: 6,
+              backgroundColor: const Color(0xFFDEE8CB),
+              valueColor: AlwaysStoppedAnimation<Color>(s.diskFreePercent! < 0.15
+                  ? const Color(0xFFDC2626)
+                  : s.diskFreePercent! < 0.25
+                      ? const Color(0xFFD97706)
+                      : const Color(0xFF107031)),
+            ),
           ),
-        ),
-        const SizedBox(height: 4),
-        Text('${(s.diskFreePercent * 100).toStringAsFixed(0)}% свободно', style: const TextStyle(fontSize: 11, color: Color(0xFF5C685A))),
+          const SizedBox(height: 4),
+          Text('${(s.diskFreePercent! * 100).round()}% свободно', style: const TextStyle(fontSize: 11, color: Color(0xFF5C685A))),
+        ],
       ]),
     ),
   );
