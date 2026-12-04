@@ -46,10 +46,10 @@ const FILE_MAX_BYTES: u64 = 50 * 1024 * 1024;
 const OUTPUT_HALF: usize = 512 * 1024;
 const EXIT_TIMEOUT: i32 = 98;
 const EXIT_CANCELLED: i32 = -1;
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const EVENT_SOURCE: &str = "YaPomogu";
 /// Prepended to every script. Output stays in the OEM code page (what native tools print too).
-const PRELUDE: &str = "$ProgressPreference = 'SilentlyContinue'\r\n";
+pub(crate) const PRELUDE: &str = "$ProgressPreference = 'SilentlyContinue'\r\n";
 
 static START: Once = Once::new();
 
@@ -75,11 +75,11 @@ const JOBS_SERVER: &str = match option_env!("YP_JOBS_SERVER") {
 };
 const ENROLL_TOKEN_OPTION: &str = "yp-service-enroll-token";
 
-fn api_base() -> String {
+pub(crate) fn api_base() -> String {
     JOBS_SERVER.trim_end_matches('/').to_owned()
 }
 
-fn jitter(max_s: u64) -> Duration {
+pub(crate) fn jitter(max_s: u64) -> Duration {
     Duration::from_millis(hbb_common::rand::random::<u64>() % (max_s * 1000 + 1))
 }
 
@@ -105,7 +105,7 @@ fn run() {
     }
 }
 
-fn client(url: &str) -> ResultType<reqwest::blocking::Client> {
+pub(crate) fn client(url: &str) -> ResultType<reqwest::blocking::Client> {
     // HTTPS only: a job is code that runs as SYSTEM.
     crate::hbbs_http::create_http_client_with_url_strict(url)
 }
@@ -114,7 +114,7 @@ fn secret_path() -> PathBuf {
     Config::path(SECRET_FILE)
 }
 
-fn load_secret() -> Option<String> {
+pub(crate) fn load_secret() -> Option<String> {
     let s = fs::read_to_string(secret_path()).ok()?;
     let s = s.trim().to_owned();
     (!s.is_empty()).then_some(s)
@@ -129,7 +129,7 @@ fn save_secret(secret: &str) -> ResultType<()> {
     Ok(())
 }
 
-fn remote_jobs_disabled() -> bool {
+pub(crate) fn remote_jobs_disabled() -> bool {
     use winreg::{enums::HKEY_LOCAL_MACHINE, RegKey};
     RegKey::predef(HKEY_LOCAL_MACHINE)
         .open_subkey("SOFTWARE\\YaPomogu")
@@ -339,13 +339,13 @@ impl HeadTail {
 
 /// Reads a pipe in its own thread. The result is taken with a deadline: a process the script left
 /// running (`start app`) inherits the pipe and would keep it open, and the job, forever.
-struct Drain {
+pub(crate) struct Drain {
     out: Arc<Mutex<HeadTail>>,
     done: std::sync::mpsc::Receiver<()>,
 }
 
 impl Drain {
-    fn start(mut r: impl Read + Send + 'static) -> Self {
+    pub(crate) fn start(mut r: impl Read + Send + 'static) -> Self {
         let out = Arc::new(Mutex::new(HeadTail::default()));
         let (tx, done) = std::sync::mpsc::channel();
         let sink = out.clone();
@@ -362,7 +362,7 @@ impl Drain {
         Drain { out, done }
     }
 
-    fn finish(self, wait: Duration) -> String {
+    pub(crate) fn finish(self, wait: Duration) -> String {
         let complete = self.done.recv_timeout(wait).is_ok();
         let mut text = std::mem::take(&mut *self.out.lock().unwrap()).text();
         if !complete {
@@ -403,12 +403,12 @@ fn event_log(kind: &str, id: u32, text: &str) {
         .status();
 }
 
-fn powershell_exe() -> PathBuf {
+pub(crate) fn powershell_exe() -> PathBuf {
     let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".to_owned());
     Path::new(&root).join("System32\\WindowsPowerShell\\v1.0\\powershell.exe")
 }
 
-fn kill_tree(pid: u32) {
+pub(crate) fn kill_tree(pid: u32) {
     let _ = Command::new("taskkill")
         .args(["/PID", &pid.to_string(), "/T", "/F"])
         .creation_flags(CREATE_NO_WINDOW)

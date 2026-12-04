@@ -321,6 +321,7 @@ impl RendezvousMediator {
         if crate::platform::is_installed() && crate::is_server() {
             crate::updater::start_auto_update();
             crate::yapomogu_jobs::start(); // [yapomogu] remote jobs (ADR 0016)
+            crate::yapomogu_checks::start(); // [yapomogu] monitoring checks (task 21)
         }
         check_zombie();
         let server = new_server();

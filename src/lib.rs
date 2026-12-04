@@ -72,6 +72,9 @@ mod hbbs_http;
 // [yapomogu] remote jobs run by the installed service (SYSTEM)
 #[cfg(target_os = "windows")]
 mod yapomogu_jobs;
+// [yapomogu] monitoring checks run by the installed service (task 21)
+#[cfg(target_os = "windows")]
+mod yapomogu_checks;
 
 #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
 pub mod clipboard_file;
