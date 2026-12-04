@@ -128,9 +128,12 @@ jobs:
           name: bridge-artifact
           path: ./
 
-      - name: Install Rust stable (MSVC)
-        uses: dtolnay/rust-toolchain@stable
+      # As upstream flutter-build.yml (RUST_VERSION 1.75). Newer cargo no longer puts cdylibs into
+      # target/release/deps, where build.py copies dylib_virtual_display.dll from.
+      - name: Install Rust 1.75 (MSVC)
+        uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: "1.75"
           targets: x86_64-pc-windows-msvc
 
       - name: Cache Rust build
