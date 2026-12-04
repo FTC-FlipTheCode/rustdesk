@@ -186,6 +186,16 @@ class BridgeClient {
     return list.map((e) => AgentMessage.fromJson(e as Map<String, dynamic>)).toList();
   }
 
+  /// PC assessment ("Состояние компьютера"); 204 like sysinfo. An older bridge answers 404.
+  Future<void> reportHealth(String peerId, Map<String, dynamic> health) async {
+    final resp = await _http.post(
+      Uri.parse('$baseUrl/api/device/$peerId/health'),
+      headers: _headers,
+      body: jsonEncode(health),
+    );
+    if (resp.statusCode >= 400) throw BridgeException(resp.statusCode, resp.body);
+  }
+
   /// Hardware snapshot; the bridge answers 204 with an empty body.
   Future<void> reportSysinfo(String peerId, Map<String, dynamic> report) async {
     final resp = await _http.post(

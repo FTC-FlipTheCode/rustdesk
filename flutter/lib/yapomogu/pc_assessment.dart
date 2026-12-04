@@ -9,6 +9,15 @@ class PcAssessment {
   final List<HealthItem> items; // problems first, then the good news
   const PcAssessment({required this.worst, required this.performance, required this.performanceDetails, required this.items});
 
+  /// Body of POST /api/device/{id}/health (bridge stores it, the panel shows and filters by code).
+  Map<String, dynamic> toBridgeJson(DateTime now) => {
+        'verdict': switch (worst) { HealthSeverity.err => 'attention', HealthSeverity.warn => 'fair', _ => 'good' },
+        'performance': switch (performance) { 'Высокая' => 'high', 'Средняя' => 'medium', 'Низкая' => 'low', _ => null },
+        'performance_details': performanceDetails,
+        'items': items.take(30).map((i) => i.toJson()).toList(),
+        'checked_at': now.toUtc().toIso8601String(),
+      };
+
   String get verdict => switch (worst) {
         HealthSeverity.err => 'Требует внимания',
         HealthSeverity.warn => 'Удовлетворительное',
@@ -25,7 +34,8 @@ String _gb(double v) => v.toStringAsFixed(v < 10 ? 1 : 0).replaceAll('.', ',');
 PcAssessment assessPc(Map<String, dynamic>? report, DateTime now) {
   final r = report ?? const <String, dynamic>{};
   final items = <HealthItem>[];
-  void add(HealthSeverity s, String title, [String? sub]) => items.add(HealthItem(severity: s, title: title, subtitle: sub));
+  void add(String code, HealthSeverity s, String title, [String? sub]) =>
+      items.add(HealthItem(code: code, severity: s, title: title, subtitle: sub));
 
   // --- Windows version (support ended / old feature update) ---
   final os = _s(r['os']);
@@ -35,16 +45,16 @@ PcAssessment assessPc(Map<String, dynamic>? report, DateTime now) {
   final isLongTerm = RegExp(r'LTS[BC]|IoT').hasMatch(os);
   if (os.isNotEmpty && !isServer && !isLongTerm) {
     if (RegExp(r'Windows (7|8)\b').hasMatch(os)) {
-      add(HealthSeverity.err, 'Windows устарела и не защищена',
+      add('os_eol', HealthSeverity.err, 'Windows устарела и не защищена',
           'Эта версия давно не получает обновлений безопасности. Нужен переход на Windows 11 или замена компьютера — обратитесь к нам.');
     } else if (build != null && build < 22000) {
-      add(HealthSeverity.err, 'Windows 10 больше не получает обновлений безопасности',
+      add('os_eol', HealthSeverity.err, 'Windows 10 больше не получает обновлений безопасности',
           'Поддержка закончилась 14 октября 2025 года. Рекомендуем перейти на Windows 11 — техник проверит, подходит ли компьютер.');
     } else if (build != null && build < 26100) {
-      add(HealthSeverity.warn, 'Установлена устаревшая версия Windows 11',
+      add('os_old', HealthSeverity.warn, 'Установлена устаревшая версия Windows 11',
           'Установите последнее обновление в «Центре обновления Windows» или обратитесь к нам.');
     } else if (build != null) {
-      add(HealthSeverity.ok, 'Windows поддерживается');
+      add('os_ok', HealthSeverity.ok, 'Windows поддерживается');
     }
   }
 
@@ -53,10 +63,10 @@ PcAssessment assessPc(Map<String, dynamic>? report, DateTime now) {
   if (lastUpdate != null) {
     final days = now.difference(lastUpdate).inDays;
     if (days > 60) {
-      add(HealthSeverity.warn, 'Обновления Windows не устанавливались $days дн.',
+      add('updates_old', HealthSeverity.warn, 'Обновления Windows не устанавливались $days дн.',
           'Откройте «Центр обновления Windows» и установите обновления, или обратитесь к нам.');
     } else {
-      add(HealthSeverity.ok, 'Обновления Windows устанавливаются');
+      add('updates_ok', HealthSeverity.ok, 'Обновления Windows устанавливаются');
     }
   }
 
@@ -68,13 +78,13 @@ PcAssessment assessPc(Map<String, dynamic>? report, DateTime now) {
     // productState: 0x1000 = real-time protection on, 0x10 = signatures out of date
     final on = products.where((p) => ((_i(p['state']) ?? 0) & 0x1000) != 0).toList();
     if (products.isEmpty) {
-      add(HealthSeverity.err, 'Антивирус не найден', 'Компьютер не защищён. Обратитесь к нам — поможем установить защиту.');
+      add('av_missing', HealthSeverity.err, 'Антивирус не найден', 'Компьютер не защищён. Обратитесь к нам — поможем установить защиту.');
     } else if (on.isEmpty) {
-      add(HealthSeverity.err, 'Антивирус выключен', '${_s(products.first['name'])}: защита в реальном времени отключена. Включите её или обратитесь к нам.');
+      add('av_off', HealthSeverity.err, 'Антивирус выключен', '${_s(products.first['name'])}: защита в реальном времени отключена. Включите её или обратитесь к нам.');
     } else if (on.every((p) => ((_i(p['state']) ?? 0) & 0x10) != 0)) {
-      add(HealthSeverity.warn, 'Базы антивируса устарели', '${_s(on.first['name'])}: запустите обновление баз или обратитесь к нам.');
+      add('av_outdated', HealthSeverity.warn, 'Базы антивируса устарели', '${_s(on.first['name'])}: запустите обновление баз или обратитесь к нам.');
     } else {
-      add(HealthSeverity.ok, 'Антивирус включён', _s(on.first['name']));
+      add('av_ok', HealthSeverity.ok, 'Антивирус включён', _s(on.first['name']));
     }
   }
 
@@ -86,11 +96,11 @@ PcAssessment assessPc(Map<String, dynamic>? report, DateTime now) {
   final isSsd = media == 'SSD' || bus == 'NVME';
   final isHdd = media == 'HDD';
   if (health.isNotEmpty && health.toLowerCase() != 'healthy') {
-    add(HealthSeverity.err, 'Системный диск сообщает о неисправности',
+    add('disk_failing', HealthSeverity.err, 'Системный диск сообщает о неисправности',
         'Сохраните важные файлы и обратитесь к нам: диск может отказать.');
   }
   if (isHdd) {
-    add(HealthSeverity.warn, 'Система стоит на жёстком диске (HDD)',
+    add('disk_hdd', HealthSeverity.warn, 'Система стоит на жёстком диске (HDD)',
         'Замена на SSD ускорит включение и работу программ в несколько раз — это самое заметное улучшение.');
   }
 
@@ -108,20 +118,20 @@ PcAssessment assessPc(Map<String, dynamic>? report, DateTime now) {
       'Давно не перезагружался' => '${h.subtitle}. Перезагрузите компьютер — это устраняет многие замедления.',
       _ => h.subtitle,
     };
-    items.add(HealthItem(severity: h.severity, title: h.title, subtitle: sub));
+    items.add(HealthItem(code: h.code, severity: h.severity, title: h.title, subtitle: sub));
   }
 
   // --- memory ---
   final ramTotal = _d(r['ram_total_gb']) ?? 0, ramUsed = _d(r['ram_used_gb']) ?? 0;
   if (ramTotal > 0) {
     if (ramTotal < 3.5) {
-      add(HealthSeverity.err, 'Мало оперативной памяти: ${_gb(ramTotal)} ГБ', 'Для работы нужно хотя бы 8 ГБ — рекомендуем добавить память.');
+      add('ram_small', HealthSeverity.err, 'Мало оперативной памяти: ${_gb(ramTotal)} ГБ', 'Для работы нужно хотя бы 8 ГБ — рекомендуем добавить память.');
     } else if (ramTotal < 7.5) {
-      add(HealthSeverity.warn, 'Оперативной памяти немного: ${_gb(ramTotal)} ГБ', 'Рекомендуем добавить память до 8–16 ГБ: компьютер будет меньше тормозить.');
+      add('ram_small', HealthSeverity.warn, 'Оперативной памяти немного: ${_gb(ramTotal)} ГБ', 'Рекомендуем добавить память до 8–16 ГБ: компьютер будет меньше тормозить.');
     } else if (ramUsed / ramTotal > 0.9) {
-      add(HealthSeverity.warn, 'Память почти вся занята', 'Закройте лишние программы и вкладки браузера или перезагрузите компьютер.');
+      add('ram_busy', HealthSeverity.warn, 'Память почти вся занята', 'Закройте лишние программы и вкладки браузера или перезагрузите компьютер.');
     } else {
-      add(HealthSeverity.ok, 'Оперативной памяти достаточно');
+      add('ram_ok', HealthSeverity.ok, 'Оперативной памяти достаточно');
     }
   }
 
@@ -129,18 +139,18 @@ PcAssessment assessPc(Map<String, dynamic>? report, DateTime now) {
   final threads = _i(r['cpu_threads']) ?? _i(r['cpu_cores']);
   final load = _i(r['cpu_load']);
   if (threads != null && threads > 0 && threads < 4) {
-    add(HealthSeverity.warn, 'Слабый процессор: $threads ${threads == 1 ? 'поток' : 'потока'}',
+    add('cpu_weak', HealthSeverity.warn, 'Слабый процессор: $threads ${threads == 1 ? 'поток' : 'потока'}',
         'Современным программам тесно. Если компьютер тормозит — стоит подумать о замене.');
   }
   if (load != null && load >= 85) {
-    add(HealthSeverity.info, 'Процессор сейчас сильно загружен ($load%)',
+    add('cpu_busy', HealthSeverity.info, 'Процессор сейчас сильно загружен ($load%)',
         'Если компьютер тормозит — закройте лишние программы или перезагрузите его.');
   }
 
   // --- startup programs ---
   final startup = _i(r['startup_count']);
   if (startup != null && startup > 15) {
-    add(HealthSeverity.info, 'Много программ в автозагрузке: $startup', 'Они замедляют включение компьютера — техник может отключить лишние.');
+    add('startup_many', HealthSeverity.info, 'Много программ в автозагрузке: $startup', 'Они замедляют включение компьютера — техник может отключить лишние.');
   }
 
   // --- performance class: threads, memory, disk ---

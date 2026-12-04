@@ -102,4 +102,23 @@ void main() {
           throwsA(isA<BridgeException>().having((e) => e.statusCode, 'statusCode', 404)));
     });
   });
+
+  group('BridgeClient.reportHealth', () {
+    test('posts the assessment to the device health endpoint', () async {
+      late http.Request sent;
+      final client = BridgeClient(baseUrl: 'http://test', httpClient: MockClient((req) async {
+        sent = req;
+        return http.Response('', 204);
+      }));
+      await client.reportHealth('peer1', {'verdict': 'good', 'items': []});
+      expect(sent.method, 'POST');
+      expect(sent.url.path, '/api/device/peer1/health');
+      expect(jsonDecode(sent.body), {'verdict': 'good', 'items': []});
+    });
+
+    test('an older bridge without the endpoint (404) is an error the caller can ignore', () async {
+      final client = BridgeClient(baseUrl: 'http://test', httpClient: mockClient(404, {'detail': 'Not Found'}));
+      expect(() => client.reportHealth('peer1', {}), throwsA(isA<BridgeException>()));
+    });
+  });
 }

@@ -20,6 +20,7 @@ class AgentBindings {
       sseClient: sse,
       getPeerId: getPeerId,
       collectSysinfo: SysinfoCollector().collectReport,
+      collectHealth: SysinfoCollector().collectHealth,
     ), permanent: true);
     AgentUpdater(bridge: client, getPeerId: getPeerId).start();
     AccessSync(bridge: client, getPeerId: getPeerId, apply: applyAccessPlan).start();

@@ -46,12 +46,14 @@ class AgentController extends GetxController {
   final SseClient sseClient;
   final Future<String> Function() getPeerId;
   final Future<Map<String, dynamic>?> Function()? collectSysinfo;
+  final Future<Map<String, dynamic>?> Function()? collectHealth;
 
   AgentController({
     required this.bridgeClient,
     required this.sseClient,
     required this.getPeerId,
     this.collectSysinfo,
+    this.collectHealth,
     this.reconnectDelay = const Duration(seconds: 5),
     this.reconnectJitter = const Duration(seconds: 55),
     Random? random,
@@ -216,8 +218,19 @@ class AgentController extends GetxController {
   Future<void> reportSysinfo() async {
     try {
       final report = await collectSysinfo?.call();
-      if (report == null) return;
-      await bridgeClient.reportSysinfo(await _ensurePeerId(), report);
+      if (report != null) await bridgeClient.reportSysinfo(await _ensurePeerId(), report);
+    } catch (_) {}
+    // Separately, after the snapshot: its slower probes must never cost the bridge the snapshot.
+    try {
+      final health = await collectHealth?.call();
+      if (health != null) await sendHealth(health);
+    } catch (_) {}
+  }
+
+  /// Also called by the "Мой компьютер" page after a manual check, so the panel sees it at once.
+  Future<void> sendHealth(Map<String, dynamic> health) async {
+    try {
+      await bridgeClient.reportHealth(await _ensurePeerId(), health);
     } catch (_) {}
   }
 

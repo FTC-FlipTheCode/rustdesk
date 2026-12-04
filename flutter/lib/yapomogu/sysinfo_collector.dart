@@ -112,7 +112,11 @@ class HealthItem {
   final HealthSeverity severity;
   final String title;
   final String? subtitle;
-  HealthItem({required this.severity, required this.title, this.subtitle});
+  /// Stable id for the bridge/panel filters (disk_hdd, os_eol, ...); the texts may change.
+  final String code;
+  HealthItem({required this.severity, required this.title, this.subtitle, this.code = ''});
+
+  Map<String, dynamic> toJson() => {'code': code, 'severity': severity.name, 'title': title, 'subtitle': subtitle};
 }
 
 class SysinfoCollector {
@@ -128,6 +132,16 @@ class SysinfoCollector {
     } catch (_) {
       return null;
     }
+  }
+
+  /// The PC assessment in the bridge's /health shape (with the page's extra probes); null when
+  /// PowerShell gave nothing usable.
+  Future<Map<String, dynamic>?> collectHealth() async {
+    final raw = decodeReport(await _runReport(extras: true));
+    if (raw == null) return null;
+    final now = DateTime.now();
+    final a = assessPc(raw, now);
+    return a.items.isEmpty ? null : a.toBridgeJson(now);
   }
 
   /// Structured snapshot sent to the bridge; null when PowerShell is unavailable.
@@ -208,20 +222,20 @@ List<HealthItem> computeHealth(double? diskFreeShare, DateTime? lastBoot, DateTi
 
   if (diskFreeShare != null) {
     if (diskFreeShare < 0.15) {
-      items.add(HealthItem(severity: HealthSeverity.err, title: 'Диск C: почти заполнен', subtitle: 'Свободно менее 15%'));
+      items.add(HealthItem(code: 'disk_full', severity: HealthSeverity.err, title: 'Диск C: почти заполнен', subtitle: 'Свободно менее 15%'));
     } else if (diskFreeShare < 0.25) {
-      items.add(HealthItem(severity: HealthSeverity.warn, title: 'Диск C: заканчивается место', subtitle: 'Свободно менее 25%'));
+      items.add(HealthItem(code: 'disk_low', severity: HealthSeverity.warn, title: 'Диск C: заканчивается место', subtitle: 'Свободно менее 25%'));
     } else {
-      items.add(HealthItem(severity: HealthSeverity.ok, title: 'Место на диске в норме'));
+      items.add(HealthItem(code: 'disk_ok', severity: HealthSeverity.ok, title: 'Место на диске в норме'));
     }
   }
 
   if (lastBoot != null) {
     final days = now.difference(lastBoot).inDays;
     if (days > 7) {
-      items.add(HealthItem(severity: HealthSeverity.warn, title: 'Давно не перезагружался', subtitle: 'Последняя перезагрузка $days дн. назад'));
+      items.add(HealthItem(code: 'reboot_old', severity: HealthSeverity.warn, title: 'Давно не перезагружался', subtitle: 'Последняя перезагрузка $days дн. назад'));
     } else {
-      items.add(HealthItem(severity: HealthSeverity.ok, title: 'Компьютер перезагружался недавно'));
+      items.add(HealthItem(code: 'reboot_ok', severity: HealthSeverity.ok, title: 'Компьютер перезагружался недавно'));
     }
   }
 

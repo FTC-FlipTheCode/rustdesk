@@ -129,4 +129,29 @@ void main() {
     expect(ctrl.step.value, SetupStep.inn);
     expect(ctrl.error.value, contains('ИНН'));
   });
+
+  test('reportSysinfo sends the snapshot, then the health; a failing health send changes nothing', () async {
+    SharedPreferences.setMockInitialValues({});
+    final paths = <String>[];
+    var healthStatus = 204;
+    final ctrl = AgentController(
+      bridgeClient: BridgeClient(baseUrl: 'http://test', httpClient: MockClient((req) async {
+        paths.add(req.url.path);
+        if (req.url.path.endsWith('/health')) return http.Response('', healthStatus);
+        return http.Response('', 204);
+      })),
+      sseClient: SseClient(baseUrl: 'http://test', httpClient: _mock(200, {})),
+      getPeerId: () async => 'p1',
+      collectSysinfo: () async => {'hostname': 'PC'},
+      collectHealth: () async => {'verdict': 'fair', 'items': []},
+    );
+    ctrl.peerId.value = 'p1';
+    await ctrl.reportSysinfo();
+    expect(paths, ['/api/device/p1/sysinfo', '/api/device/p1/health']);
+
+    healthStatus = 404; // bridge not updated yet
+    paths.clear();
+    await ctrl.reportSysinfo();
+    expect(paths, ['/api/device/p1/sysinfo', '/api/device/p1/health']);
+  });
 }

@@ -26,6 +26,9 @@ class _SysinfoPageState extends State<SysinfoPage> {
     try {
       final ctrl = Get.find<AgentController>();
       final info = await SysinfoCollector().collect(ctrl.peerId.value);
+      if (info.assessment.items.isNotEmpty) {
+        ctrl.sendHealth(info.assessment.toBridgeJson(DateTime.now())); // not awaited: the page does not wait
+      }
       if (!mounted) return;
       setState(() { _info = info; _loading = false; });
     } catch (e) {

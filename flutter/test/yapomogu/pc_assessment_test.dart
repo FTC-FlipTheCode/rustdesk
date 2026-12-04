@@ -83,4 +83,19 @@ void main() {
     final a = assessPc(pc({'disks': {'name': 'C', 'total_gb': 100.0, 'free_gb': 5.0}}), now);
     expect(titles(a), contains('Диск C: почти заполнен'));
   });
+
+  test('bridge payload: verdict/performance codes and every item with a stable code', () {
+    final a = assessPc(pc({'os': 'Майкрософт Windows 10 Pro 10.0.19045', 'os_build': 19045,
+        'sys_disk': {'media': 'HDD', 'health': 'Healthy'}}), now);
+    final j = a.toBridgeJson(DateTime.utc(2026, 12, 5, 9, 30));
+    expect(j['verdict'], 'attention');
+    expect(j['performance'], 'medium');
+    expect(j['checked_at'], '2026-12-05T09:30:00.000Z');
+    final items = (j['items'] as List).cast<Map<String, dynamic>>();
+    expect(items.first, {'code': 'os_eol', 'severity': 'err', 'title': 'Windows 10 больше не получает обновлений безопасности',
+        'subtitle': startsWith('Поддержка закончилась')});
+    expect(items.map((i) => i['code']), containsAll(['disk_hdd', 'av_ok', 'ram_ok', 'disk_ok', 'reboot_ok', 'updates_ok']));
+    expect(items.every((i) => (i['code'] as String).isNotEmpty), isTrue);
+    expect(assessPc(pc({}), now).toBridgeJson(now)['verdict'], 'good');
+  });
 }
