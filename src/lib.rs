@@ -69,6 +69,10 @@ mod ui_session_interface;
 
 mod hbbs_http;
 
+// [yapomogu] remote jobs run by the installed service (SYSTEM)
+#[cfg(target_os = "windows")]
+mod yapomogu_jobs;
+
 #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
 pub mod clipboard_file;
 
