@@ -175,12 +175,15 @@ fn poll_once() -> ResultType<Duration> {
         },
     };
     let disabled = remote_jobs_disabled();
+    // All slots taken: ask only for cancels, a new job would wait unstarted while the bridge's clock runs.
+    let busy = RUNNING.lock().unwrap().len() >= MAX_PARALLEL;
     let url = format!(
-        "{}/api/device/{}/jobs/next?wait={}&disabled={}",
+        "{}/api/device/{}/jobs/next?wait={}&disabled={}&busy={}",
         base,
         id,
         POLL_WAIT_S,
-        disabled as u8
+        disabled as u8,
+        busy as u8
     );
     let resp = client(&url)?
         .get(&url)
@@ -189,6 +192,7 @@ fn poll_once() -> ResultType<Duration> {
         .send()?;
     match resp.status().as_u16() {
         204 if disabled => Ok(Duration::from_secs(600)),
+        204 if busy => Ok(Duration::from_secs(2)),
         204 => Ok(Duration::ZERO),
         200 => {
             let msg: Value = resp.json()?;
@@ -313,18 +317,39 @@ impl HeadTail {
     }
 }
 
-fn drain(mut r: impl Read + Send + 'static) -> thread::JoinHandle<HeadTail> {
-    thread::spawn(move || {
-        let mut out = HeadTail::default();
-        let mut buf = [0u8; 8192];
-        while let Ok(n) = r.read(&mut buf) {
-            if n == 0 {
-                break;
+/// Reads a pipe in its own thread. The result is taken with a deadline: a process the script left
+/// running (`start app`) inherits the pipe and would keep it open, and the job, forever.
+struct Drain {
+    out: Arc<Mutex<HeadTail>>,
+    done: std::sync::mpsc::Receiver<()>,
+}
+
+impl Drain {
+    fn start(mut r: impl Read + Send + 'static) -> Self {
+        let out = Arc::new(Mutex::new(HeadTail::default()));
+        let (tx, done) = std::sync::mpsc::channel();
+        let sink = out.clone();
+        thread::spawn(move || {
+            let mut buf = [0u8; 8192];
+            while let Ok(n) = r.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                sink.lock().unwrap().push(&buf[..n]);
             }
-            out.push(&buf[..n]);
+            let _ = tx.send(());
+        });
+        Drain { out, done }
+    }
+
+    fn finish(self, wait: Duration) -> String {
+        let complete = self.done.recv_timeout(wait).is_ok();
+        let mut text = std::mem::take(&mut *self.out.lock().unwrap()).text();
+        if !complete {
+            text.push_str("\n[вывод не дочитан: запущенный скриптом процесс продолжает работать]");
         }
-        out
-    })
+        text
+    }
 }
 
 fn oem_to_string(bytes: &[u8]) -> String {
@@ -375,6 +400,13 @@ fn kill_tree(pid: u32) {
 fn run_job(job_id: &str, msg: &Value, cancel: &AtomicBool) -> Report {
     let name = msg["name"].as_str().unwrap_or("скрипт").to_owned();
     let by = msg["by"].as_str().unwrap_or("").to_owned();
+    if cancel.load(Ordering::SeqCst) {
+        // Cancelled while waiting for a slot: never start it.
+        let mut report = Report::failed(name, "");
+        report.error = None;
+        report.cancelled = true;
+        return report;
+    }
     if msg["run_as"].as_str().unwrap_or("system") != "system" {
         return Report::failed(name, "run_as_user_not_supported");
     }
@@ -432,8 +464,8 @@ fn run_job(job_id: &str, msg: &Value, cancel: &AtomicBool) -> Report {
             return Report::failed(name, format!("powershell: {}", e));
         }
     };
-    let out = drain(child.stdout.take().unwrap());
-    let err = drain(child.stderr.take().unwrap());
+    let out = Drain::start(child.stdout.take().unwrap());
+    let err = Drain::start(child.stderr.take().unwrap());
     let (mut timed_out, mut cancelled) = (false, false);
     let exit_code = loop {
         match child.try_wait() {
@@ -451,8 +483,8 @@ fn run_job(job_id: &str, msg: &Value, cancel: &AtomicBool) -> Report {
         thread::sleep(Duration::from_millis(500));
     };
     let duration_ms = started.elapsed().as_millis();
-    let stdout = out.join().map(HeadTail::text).unwrap_or_default();
-    let mut stderr = err.join().map(HeadTail::text).unwrap_or_default();
+    let stdout = out.finish(Duration::from_secs(5));
+    let mut stderr = err.finish(Duration::from_secs(1));
     if timed_out {
         stderr.push_str(&format!("\nСкрипт остановлен: дольше {} с", timeout.as_secs()));
     }
@@ -513,8 +545,8 @@ fn deliver(base: &str, id: &str, secret: &str, job_id: &str, mut report: Report)
         "cancelled": report.cancelled,
         "error": report.error,
     });
-    // The bridge marks a job lost 10 min after its timeout: retry within that.
-    for attempt in 0..8u32 {
+    // The bridge marks a job lost 10 min after its timeout (and still takes a late result): ~9 min of retries.
+    for attempt in 0..7u32 {
         let sent = client(&url).and_then(|c| {
             Ok(c.post(&url)
                 .timeout(HTTP_TIMEOUT)
@@ -527,6 +559,6 @@ fn deliver(base: &str, id: &str, secret: &str, job_id: &str, mut report: Report)
             Ok(resp) => log::warn!("yp jobs: result of «{}» answered {}", report.name, resp.status()),
             Err(e) => log::warn!("yp jobs: result of «{}»: {}", report.name, e),
         }
-        thread::sleep(Duration::from_secs(5 << attempt.min(6)));
+        thread::sleep(Duration::from_secs((5u64 << attempt).min(240)));
     }
 }
