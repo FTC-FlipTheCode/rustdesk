@@ -275,6 +275,16 @@ class BridgeClient {
     return AccessState.fromJson(jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>);
   }
 
+  /// One-time token for this PC's RustDesk service to enrol for remote jobs (ADR 0016); null when the
+  /// service is already enrolled (409) or the bridge does not accept this secret.
+  Future<String?> serviceToken(String peerId, String agentSecret) async {
+    final resp = await _http.post(Uri.parse('$baseUrl/api/device/$peerId/service/token'),
+        headers: {..._headers, 'X-Agent-Secret': agentSecret});
+    if ([401, 403, 404, 409].contains(resp.statusCode)) return null;
+    if (resp.statusCode >= 400) throw BridgeException(resp.statusCode, resp.body);
+    return (jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>)['token'] as String?;
+  }
+
   Future<void> ackMessage(String peerId, int messageId) async {
     await _post('/api/device/$peerId/ack', {'message_id': messageId});
   }

@@ -18,7 +18,11 @@ class AccessSync {
 
   /// Sets the RustDesk options a plan describes (the native side, see access_apply.dart).
   final Future<void> Function(AccessPlan) apply;
-  AccessSync({required this.bridge, required this.getPeerId, required this.apply});
+
+  /// Passes a one-time enrolment token to the RustDesk service (remote jobs, ADR 0016). Only this window
+  /// holds the agent secret, so only it can get one: a RustDesk ID alone must not enrol a service.
+  final Future<void> Function(String token)? handOverServiceToken;
+  AccessSync({required this.bridge, required this.getPeerId, required this.apply, this.handOverServiceToken});
 
   static const _firstCheck = Duration(minutes: 1);
   static const _interval = Duration(hours: 1);
@@ -44,6 +48,7 @@ class AccessSync {
         if (secret == null) return; // not confirmed yet, or enrolled before: try again later
         await prefs.setString(_kAgentSecretKey, secret);
       }
+      await _serviceToken(peerId, secret);
       final state = await bridge.fetchAccess(peerId, secret);
       if (state == null) return;
       await apply(planFor(unattended: state.unattended, password: state.password));
@@ -51,6 +56,17 @@ class AccessSync {
       // offline or bridge down: the next round retries, the current settings stay as they are
     } finally {
       _busy = false;
+    }
+  }
+
+  Future<void> _serviceToken(String peerId, String secret) async {
+    final handOver = handOverServiceToken;
+    if (handOver == null) return;
+    try {
+      final token = await bridge.serviceToken(peerId, secret);
+      if (token != null) await handOver(token);
+    } catch (_) {
+      // the next round asks again; unattended access below does not depend on it
     }
   }
 }

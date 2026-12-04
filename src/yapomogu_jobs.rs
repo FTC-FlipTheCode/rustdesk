@@ -3,7 +3,13 @@
 //! Runs inside the installed `--server` process (SYSTEM), so it works with nobody signed in and
 //! without the agent window. It long-polls the bridge (`/api/device/{id}/jobs/next`) with its own
 //! secret, runs the PowerShell script it gets, and posts stdout/stderr, the exit code and an
-//! optional ZIP (`$env:YP_RESULT_ZIP`). Nothing reaches it from local users: no IPC, no listening port.
+//! optional ZIP (`$env:YP_RESULT_ZIP`). Nothing reaches it from local users: no listening port, and the
+//! server address is built in (RustDesk options can be changed by any local user over IPC; taking the
+//! address from them would let that user point SYSTEM at their own "bridge").
+//!
+//! Enrolment: the agent window (which holds the agent secret of this PC) gets a one-time token from the
+//! bridge and passes it in the RustDesk option `yp-service-enroll-token`; the service trades it for its
+//! own secret and clears the option. A RustDesk ID alone enrols nothing.
 //!
 //! Kill switch on the PC: `HKLM\SOFTWARE\YaPomogu\DisableRemoteJobs = 1` (DWORD) — the bridge is told,
 //! queued jobs are rejected, nothing runs.
@@ -62,11 +68,15 @@ pub fn start() {
     });
 }
 
+/// Built in at compile time (`YP_JOBS_SERVER`), never read from the user-changeable RustDesk options.
+const JOBS_SERVER: &str = match option_env!("YP_JOBS_SERVER") {
+    Some(s) => s,
+    None => "https://agent.yapomogu.com",
+};
+const ENROLL_TOKEN_OPTION: &str = "yp-service-enroll-token";
+
 fn api_base() -> String {
-    crate::common::get_api_server(
-        Config::get_option("api-server"),
-        Config::get_option("custom-rendezvous-server"),
-    )
+    JOBS_SERVER.trim_end_matches('/').to_owned()
 }
 
 fn jitter(max_s: u64) -> Duration {
@@ -130,13 +140,18 @@ fn remote_jobs_disabled() -> bool {
 
 /// The service's secret; `Ok(None)` = not now (device not confirmed yet, enrolled elsewhere…), try later.
 fn enroll(base: &str, id: &str) -> ResultType<Option<String>> {
+    let token = Config::get_option(ENROLL_TOKEN_OPTION);
+    if token.is_empty() {
+        return Ok(None); // the agent window hands one over on its next access sync
+    }
     let url = format!("{}/api/device/{}/service/enroll", base, id);
-    let uuid = crate::encode64(hbb_common::get_uuid());
     let resp = client(&url)?
         .post(&url)
         .timeout(HTTP_TIMEOUT)
-        .json(&json!({ "uuid": uuid }))
+        .json(&json!({ "token": token }))
         .send()?;
+    // One try per token: whatever the bridge answered, it will not take this one again.
+    Config::set_option(ENROLL_TOKEN_OPTION.to_owned(), "".to_owned());
     match resp.status().as_u16() {
         200 => {
             let v: Value = resp.json()?;
@@ -147,6 +162,10 @@ fn enroll(base: &str, id: &str) -> ResultType<Option<String>> {
             save_secret(&secret)?;
             log::info!("yp jobs: enrolled");
             Ok(Some(secret))
+        }
+        403 => {
+            log::warn!("yp jobs: enrolment token refused (expired?)");
+            Ok(None)
         }
         404 => Ok(None), // not confirmed in the panel yet
         409 => {
@@ -171,7 +190,8 @@ fn poll_once() -> ResultType<Duration> {
         Some(s) => s,
         None => match enroll(&base, &id)? {
             Some(s) => s,
-            None => return Ok(Duration::from_secs(600) + jitter(120)),
+            // The token is a RustDesk option the agent window sets: look again soon.
+            None => return Ok(Duration::from_secs(60) + jitter(30)),
         },
     };
     let disabled = remote_jobs_disabled();

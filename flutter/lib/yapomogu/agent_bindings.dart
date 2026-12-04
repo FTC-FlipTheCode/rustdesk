@@ -23,6 +23,7 @@ class AgentBindings {
       collectHealth: SysinfoCollector().collectHealth,
     ), permanent: true);
     AgentUpdater(bridge: client, getPeerId: getPeerId).start();
-    AccessSync(bridge: client, getPeerId: getPeerId, apply: applyAccessPlan).start();
+    AccessSync(bridge: client, getPeerId: getPeerId, apply: applyAccessPlan,
+        handOverServiceToken: handOverServiceToken).start();
   }
 }

@@ -9,3 +9,10 @@ Future<void> applyAccessPlan(AccessPlan plan) async {
   await bind.mainSetOption(key: kOptionVerificationMethod, value: plan.verificationMethod);
   await bind.mainSetOption(key: kOptionApproveMode, value: plan.approveMode);
 }
+
+/// RustDesk option the service reads its enrolment token from (src/yapomogu_jobs.rs).
+const kYpServiceEnrollTokenOption = 'yp-service-enroll-token';
+
+// [agent] Remote jobs (ADR 0016): the token goes to the installed service through RustDesk's own options.
+Future<void> handOverServiceToken(String token) =>
+    bind.mainSetOption(key: kYpServiceEnrollTokenOption, value: token);

@@ -106,6 +106,39 @@ void main() {
       expect(plans.single.approveMode, '');
     });
 
+    test('hands the RustDesk service its one-time enrolment token (remote jobs)', () async {
+      SharedPreferences.setMockInitialValues({'yp_agent_secret': 's3cret'});
+      final handed = <String>[];
+      final client = BridgeClient(baseUrl: 'http://test', httpClient: MockClient((req) async {
+        expect(req.headers['X-Agent-Secret'], 's3cret');
+        if (req.url.path == '/api/device/p1/service/token') return _json({'token': 'tok-1', 'expires_in': 600});
+        return _json({'unattended': false, 'password': null});
+      }));
+      final sync = AccessSync(
+          bridge: client, getPeerId: () async => 'p1', apply: (p) async {}, handOverServiceToken: (t) async => handed.add(t));
+
+      await sync.sync();
+
+      expect(handed, ['tok-1']);
+    });
+
+    test('no token once the service is enrolled (409), and the access plan still applies', () async {
+      SharedPreferences.setMockInitialValues({'yp_agent_secret': 's3cret'});
+      final handed = <String>[];
+      final plans = <AccessPlan>[];
+      final client = BridgeClient(baseUrl: 'http://test', httpClient: MockClient((req) async {
+        if (req.url.path == '/api/device/p1/service/token') return _json({'detail': 'already_enrolled'}, 409);
+        return _json({'unattended': false, 'password': null});
+      }));
+      final sync = AccessSync(bridge: client, getPeerId: () async => 'p1', apply: (p) async => plans.add(p),
+          handOverServiceToken: (t) async => handed.add(t));
+
+      await sync.sync();
+
+      expect(handed, isEmpty);
+      expect(plans.length, 1);
+    });
+
     test('a bridge outage leaves the settings alone', () async {
       SharedPreferences.setMockInitialValues({'yp_agent_secret': 's3cret'});
       final plans = <AccessPlan>[];
