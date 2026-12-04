@@ -9,8 +9,9 @@ on:
 env:
   CARGO_TERM_COLOR: always
   # Builds moved from the public fork (runs up to 29) to the private repo yapomogu-agent, whose
-  # run_number restarts at 1. Auto-update only installs a higher build, so numbers continue at 100+.
-  YP_BUILD_OFFSET: "100"
+  # run_number restarts at 1. Auto-update only installs a higher build. Builds 100..999 are made on the
+  # office Windows host (platform repo tools/agent-build-host), so GitHub builds are numbered 1000+.
+  YP_BUILD_OFFSET: "1000"
   # vcpkg removed its x-gha backend (the log said so and every build recompiled ~13 min of C/C++
   # libraries); packages now go to a plain folder kept with actions/cache.
   VCPKG_BINARY_SOURCES: "clear;files,C:\\vcpkg-bincache,readwrite"
