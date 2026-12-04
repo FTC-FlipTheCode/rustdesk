@@ -4334,6 +4334,35 @@ pub fn is_x64() -> bool {
     unsafe { sys_info.u.s().wProcessorArchitecture == PROCESSOR_ARCHITECTURE_AMD64 }
 }
 
+/// [agent] Tray "Выход": close the main window (the exe started without arguments, or with an
+/// empty uni link) in this Windows session only. The service, the tray of other sessions and the
+/// --cm / --tray / --server processes are left alone, so remote access keeps working.
+pub fn yp_close_main_windows_in_session() {
+    use hbb_common::sysinfo::System;
+    let app_name = crate::get_app_name().to_lowercase();
+    let Some(cur_sid) = get_current_process_session_id() else {
+        return;
+    };
+    let my_pid = std::process::id();
+    let mut sys = System::new();
+    sys.refresh_processes();
+    for (_, p) in sys.processes().iter() {
+        let p_name = p.name().to_lowercase();
+        if !(p_name == app_name || p_name == app_name.clone() + ".exe") {
+            continue;
+        }
+        let is_empty_uni = p.cmd().len() == 2 && crate::common::is_empty_uni_link(&p.cmd()[1]);
+        if !(p.cmd().len() == 1 || is_empty_uni) || p.pid().as_u32() == my_pid {
+            continue;
+        }
+        let mut sid = 0;
+        if unsafe { ProcessIdToSessionId(p.pid().as_u32(), &mut sid) == TRUE } && sid == cur_sid {
+            log::info!("tray exit: close main window, pid = {:?}", p.pid());
+            let _ = nt_terminate_process(p.pid().as_u32());
+        }
+    }
+}
+
 pub fn try_kill_rustdesk_main_window_process() -> ResultType<()> {
     // Kill rustdesk.exe without extra arg, should only be called by --server
     // We can find the exact process which occupies the ipc, see more from https://github.com/winsiderss/systeminformer

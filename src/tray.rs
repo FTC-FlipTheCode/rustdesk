@@ -69,6 +69,12 @@ fn make_tray() -> hbb_common::ResultType<()> {
     ) == "Y";
     // The tray icon is only shown when the service is running, so we don't need to check
     // the `stop-service` option here.
+    // [agent] Clients get "Открыть" + "Выход" (close the window and the icon, the service keeps
+    // running) instead of "Stop service".
+    let _ = hide_stop_service;
+    #[cfg(windows)]
+    let quit_i = Some(MenuItem::new("Выход", true, None));
+    #[cfg(not(windows))]
     let quit_i = if !hide_stop_service {
         Some(MenuItem::new(translate("Stop service".to_owned()), true, None))
     } else {
@@ -84,13 +90,13 @@ fn make_tray() -> hbb_common::ResultType<()> {
         if count == 0 {
             format!(
                 "{} {}",
-                crate::get_app_name(),
+                "Я ПОМОГУ!", // [agent] was crate::get_app_name() (ASCII "YaPomogu")
                 translate("Service is running".to_owned()),
             )
         } else {
             format!(
                 "{} - {}\n{}",
-                crate::get_app_name(),
+                "Я ПОМОГУ!", // [agent]
                 translate("Ready".to_owned()),
                 translate("{".to_string() + &format!("{count}") + "} sessions"),
             )
@@ -190,6 +196,15 @@ fn make_tray() -> hbb_common::ResultType<()> {
         if let Ok(event) = menu_channel.try_recv() {
             if let Some(quit_i) = &quit_i {
                 if event.id == quit_i.id() {
+                    // [agent] "Выход": close the window in this session and the tray icon only.
+                    #[cfg(windows)]
+                    {
+                        crate::platform::windows::yp_close_main_windows_in_session();
+                        let _ = _tray_icon.lock().unwrap().take();
+                        *control_flow = ControlFlow::Exit;
+                    }
+                    #[cfg(not(windows))]
+                    {
                     /* failed in windows, seems no permission to check system process
                     if !crate::check_process("--server", false) {
                         *control_flow = ControlFlow::Exit;
@@ -216,6 +231,7 @@ fn make_tray() -> hbb_common::ResultType<()> {
                         .unwrap()
                         .as_mut()
                         .map(|t| t.set_visible(true));
+                    }
                 } else if event.id == open_i.id() {
                     open_func();
                 }

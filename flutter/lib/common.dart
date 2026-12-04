@@ -248,17 +248,18 @@ class ColorThemeExtension extends ThemeExtension<ColorThemeExtension> {
 class MyTheme {
   MyTheme._();
 
-  static const Color grayBg = Color(0xFFEFEFF2);
-  static const Color accent = Color(0xFF0071FF);
-  static const Color accent50 = Color(0x770071FF);
-  static const Color accent80 = Color(0xAA0071FF);
+  // [agent] Brand palette (yapomogu/theme.dart YpColors) instead of RustDesk blue.
+  static const Color grayBg = Color(0xFFF6FAEC);
+  static const Color accent = Color(0xFF107031);
+  static const Color accent50 = Color(0x77107031);
+  static const Color accent80 = Color(0xAA107031);
   static const Color canvasColor = Color(0xFF212121);
-  static const Color border = Color(0xFFCCCCCC);
-  static const Color idColor = Color(0xFF00B6F0);
+  static const Color border = Color(0xFFCCD8B8);
+  static const Color idColor = Color(0xFF2E9E4F);
   static const Color darkGray = Color.fromARGB(255, 148, 148, 148);
   static const Color cmIdColor = Color(0xFF21790B);
   static const Color dark = Colors.black87;
-  static const Color button = Color(0xFF2C8CFF);
+  static const Color button = Color(0xFF107031);
   static const Color hoverBorder = Color(0xFF999999);
 
   // ListTile
@@ -370,6 +371,7 @@ class MyTheme {
   );
 
   static ThemeData lightTheme = ThemeData(
+    fontFamily: 'OpenSans', // [agent] brand font
     // https://stackoverflow.com/questions/77537315/after-upgrading-to-flutter-3-16-the-app-bar-background-color-button-size-and
     useMaterial3: false,
     brightness: Brightness.light,
@@ -452,7 +454,7 @@ class MyTheme {
         style:
             MenuStyle(backgroundColor: MaterialStatePropertyAll(Colors.white))),
     colorScheme: ColorScheme.light(
-        primary: Colors.blue, secondary: accent, background: grayBg),
+        primary: accent, secondary: accent, background: grayBg), // [agent] was Colors.blue
     popupMenuTheme: PopupMenuThemeData(
         color: Colors.white,
         shape: RoundedRectangleBorder(
@@ -469,6 +471,7 @@ class MyTheme {
     ],
   );
   static ThemeData darkTheme = ThemeData(
+    fontFamily: 'OpenSans', // [agent] brand font
     useMaterial3: false,
     brightness: Brightness.dark,
     hoverColor: Color.fromARGB(255, 45, 46, 53),
@@ -560,7 +563,7 @@ class MyTheme {
         style: MenuStyle(
             backgroundColor: MaterialStatePropertyAll(Color(0xFF121212)))),
     colorScheme: ColorScheme.dark(
-      primary: Colors.blue,
+      primary: Color(0xFF2E9E4F), // [agent] was Colors.blue
       secondary: accent,
       background: Color(0xFF24252B),
     ),
@@ -3061,7 +3064,9 @@ int versionCmp(String v1, String v2) {
 }
 
 String getWindowName({WindowType? overrideType}) {
-  final name = bind.mainGetAppNameSync();
+  // [agent] The ASCII app name (YaPomogu) is for folders/services; windows show the brand.
+  final appName = bind.mainGetAppNameSync();
+  final name = appName == 'YaPomogu' ? 'Я ПОМОГУ!' : appName;
   switch (overrideType ?? kWindowType) {
     case WindowType.Main:
       return name;
