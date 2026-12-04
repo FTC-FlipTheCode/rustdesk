@@ -1,20 +1,52 @@
 import 'dart:convert';
 import 'dart:io';
 
-// One PowerShell call, UTF-8 JSON, numbers not formatted text: what the bridge stores.
+import 'pc_assessment.dart';
+
+// One PowerShell call, UTF-8 JSON, numbers not formatted text: what the bridge stores
+// (parseSysinfoReport picks its fields) plus what the "Мой компьютер" check needs (pc_assessment.dart).
+// Every extra probe is in try/catch: a missing module or namespace (e.g. SecurityCenter2 on
+// Windows Server) leaves that field null and its check out, never the whole report.
 const _reportScript = r'''
+$extras = '__EXTRAS__' -eq 'yes'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 $cs  = Get-CimInstance Win32_ComputerSystem
 $os  = Get-CimInstance Win32_OperatingSystem
 $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
 $disks = @(Get-CimInstance Win32_LogicalDisk -Filter "DriveType=3" | ForEach-Object {
   [pscustomobject]@{ name = $_.DeviceID.TrimEnd(':'); total_gb = [math]::Round($_.Size / 1GB, 1); free_gb = [math]::Round($_.FreeSpace / 1GB, 1) } })
+$threads = $null; $sysDisk = $null; $lastUpdate = $null; $av = $null; $startup = $null
+if ($extras) {
+$threads = [int](Get-CimInstance Win32_Processor | Measure-Object NumberOfLogicalProcessors -Sum).Sum
+try {
+  # Storage CIM classes directly: the Get-Partition/Get-PhysicalDisk cmdlets cost ~3 s to load.
+  $ns = 'root/Microsoft/Windows/Storage'
+  $part = Get-CimInstance -Namespace $ns -ClassName MSFT_Partition -Filter "DriveLetter='C'" -ErrorAction Stop | Select-Object -First 1
+  $pd = Get-CimInstance -Namespace $ns -ClassName MSFT_PhysicalDisk -Filter "DeviceId='$($part.DiskNumber)'" -ErrorAction Stop | Select-Object -First 1
+  if ($pd) {
+    $media = @{ 3 = 'HDD'; 4 = 'SSD'; 5 = 'SCM' }[[int]$pd.MediaType]
+    $bus = @{ 11 = 'SATA'; 17 = 'NVMe'; 7 = 'USB'; 8 = 'RAID'; 10 = 'SAS' }[[int]$pd.BusType]
+    $health = @{ 0 = 'Healthy'; 1 = 'Warning'; 2 = 'Unhealthy' }[[int]$pd.HealthStatus]
+    $sysDisk = [pscustomobject]@{ media = "$media"; bus = "$bus"; health = "$health" }
+  }
+} catch {}
+try {
+  $hf = Get-HotFix -ErrorAction Stop | Where-Object { $_.InstalledOn } | Sort-Object InstalledOn -Descending | Select-Object -First 1
+  if ($hf) { $lastUpdate = $hf.InstalledOn.ToString('s') }
+} catch {}
+try { $av = @(Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct -ErrorAction Stop | ForEach-Object { [pscustomobject]@{ name = "$($_.displayName)"; state = [int]$_.productState } }) } catch {}
+try { $startup = @(Get-CimInstance Win32_StartupCommand -ErrorAction Stop).Count } catch {}
+}
+$lastBoot = $null
+if ($os) { $lastBoot = $os.LastBootUpTime.ToString('s') }   # not inline: `x = if ...` in a hashtable breaks PS 5.1
 $ip = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.InterfaceAlias -notlike '*Loopback*' -and $_.IPAddress -notlike '169.254*' } | Select-Object -First 1).IPAddress
 [pscustomobject]@{
   hostname = $cs.Name; os = "$($os.Caption) $($os.Version)"; cpu = "$($cpu.Name)".Trim(); cpu_cores = [int]$cpu.NumberOfCores
   ram_total_gb = [math]::Round($os.TotalVisibleMemorySize / 1MB, 1)
   ram_used_gb = [math]::Round(($os.TotalVisibleMemorySize - $os.FreePhysicalMemory) / 1MB, 1)
-  disks = $disks; ip = "$ip"; last_boot = if ($os) { $os.LastBootUpTime.ToString('s') }
+  disks = $disks; ip = "$ip"; last_boot = $lastBoot
+  os_build = [int]$os.BuildNumber; cpu_threads = $threads; cpu_load = [int]$cpu.LoadPercentage
+  sys_disk = $sysDisk; last_update = $lastUpdate; antivirus = $av; startup_count = $startup
 } | ConvertTo-Json -Depth 3 -Compress
 ''';
 
@@ -65,11 +97,12 @@ class SysInfo {
   final String lastBoot;
   final String peerId;
   final List<HealthItem> health;
+  final PcAssessment assessment;
   SysInfo({
     required this.computerName, required this.os, required this.cpu,
     required this.ram, required this.ip, required this.disk,
     required this.diskFreePercent, required this.lastBoot,
-    required this.peerId, required this.health,
+    required this.peerId, required this.health, required this.assessment,
   });
 }
 
@@ -83,30 +116,52 @@ class HealthItem {
 }
 
 class SysinfoCollector {
-  /// Structured snapshot sent to the bridge; null when PowerShell is unavailable.
-  Future<Map<String, dynamic>?> collectReport() async {
+  /// [extras]: the page's slower probes (Get-HotFix can take long on a damaged WMI); the bridge
+  /// report every few hours goes without them, so they can never cost it its data.
+  Future<String?> _runReport({bool extras = false}) async {
     try {
       final result = await Process.run(
-        'powershell', ['-NoProfile', '-NonInteractive', '-Command', _reportScript],
+        'powershell', ['-NoProfile', '-NonInteractive', '-Command', _reportScript.replaceFirst('__EXTRAS__', extras ? 'yes' : 'no')],
         stdoutEncoding: utf8,
       ).timeout(const Duration(seconds: 60));
-      return parseSysinfoReport(result.stdout.toString().trim());
+      return result.stdout.toString().trim();
     } catch (_) {
       return null;
     }
   }
 
+  /// Structured snapshot sent to the bridge; null when PowerShell is unavailable.
+  Future<Map<String, dynamic>?> collectReport() async {
+    final raw = await _runReport();
+    return raw == null ? null : parseSysinfoReport(raw);
+  }
+
   /// "My computer" page: the same UTF-8 JSON report as the bridge gets. Text is formatted here, not by
   /// PowerShell: its console output is in the OEM code page and its numbers/dates follow the Windows
   /// locale ("0,14", "5 декабря 2026 г."), which garbled the page and broke the disk/reboot checks.
-  Future<SysInfo> collect(String peerId) async =>
-      sysInfoFromReport(await collectReport(), peerId, DateTime.now());
+  Future<SysInfo> collect(String peerId) async {
+    final raw = await _runReport(extras: true);
+    return sysInfoFromReport(raw == null ? null : parseSysinfoReport(raw), peerId, DateTime.now(),
+        raw: decodeReport(raw));
+  }
+}
+
+/// The report script's JSON object as is (with the fields the bridge does not take), or null.
+Map<String, dynamic>? decodeReport(String? raw) {
+  if (raw == null) return null;
+  try {
+    final d = jsonDecode(raw);
+    return d is Map ? Map<String, dynamic>.from(d) : null;
+  } catch (_) {
+    return null;
+  }
 }
 
 String _gb(double v, {int digits = 1}) => v.toStringAsFixed(digits).replaceAll('.', ',');
 
 /// Page model from a [parseSysinfoReport] map (null when PowerShell failed: dashes, no checks).
-SysInfo sysInfoFromReport(Map<String, dynamic>? r, String peerId, DateTime now) {
+/// [raw] (decodeReport) adds the probes the bridge does not store; without it the checks use [r] only.
+SysInfo sysInfoFromReport(Map<String, dynamic>? r, String peerId, DateTime now, {Map<String, dynamic>? raw}) {
   String text(String key) {
     final v = (r?[key] ?? '').toString().trim();
     return v.isEmpty ? '—' : v;
@@ -131,6 +186,7 @@ SysInfo sysInfoFromReport(Map<String, dynamic>? r, String peerId, DateTime now) 
       ? '—'
       : '${two(boot.day)}.${two(boot.month)}.${boot.year} ${two(boot.hour)}:${two(boot.minute)}';
 
+  final assessment = assessPc(raw ?? r, now);
   return SysInfo(
     computerName: text('hostname'),
     os: text('os'),
@@ -141,7 +197,8 @@ SysInfo sysInfoFromReport(Map<String, dynamic>? r, String peerId, DateTime now) 
     diskFreePercent: freeShare,
     lastBoot: lastBoot,
     peerId: peerId,
-    health: computeHealth(freeShare, boot, now),
+    assessment: assessment,
+    health: assessment.items,
   );
 }
 

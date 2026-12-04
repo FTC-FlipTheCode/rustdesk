@@ -47,8 +47,9 @@ void main() {
 
     test('14% free is "almost full", not the old 50% fallback "ok"', () {
       final s = sysInfoFromReport(report, 'id', now);
-      expect(s.health.first.severity, HealthSeverity.err);
-      expect(s.health.first.title, 'Диск C: почти заполнен');
+      final disk = s.health.firstWhere((h) => h.title.startsWith('Диск C'));
+      expect(disk.severity, HealthSeverity.err);
+      expect(disk.title, 'Диск C: почти заполнен');
       expect(s.health.map((h) => h.title), contains('Компьютер перезагружался недавно'));
     });
 

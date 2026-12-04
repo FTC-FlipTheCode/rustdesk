@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import '../agent_controller.dart';
 import '../sysinfo_collector.dart';
+import '../pc_assessment.dart';
 
 class SysinfoPage extends StatefulWidget {
   const SysinfoPage({super.key});
@@ -77,7 +78,7 @@ class _SysinfoPageState extends State<SysinfoPage> {
           _diskCard(s),
         ]),
         const SizedBox(height: 16),
-        _HealthSection(items: s.health, onRecheck: _load),
+        _HealthSection(assessment: s.assessment, onRecheck: _load),
       ]),
     );
   }
@@ -132,26 +133,29 @@ class _SysinfoPageState extends State<SysinfoPage> {
 }
 
 class _HealthSection extends StatelessWidget {
-  final List<HealthItem> items;
+  final PcAssessment assessment;
   final VoidCallback onRecheck;
-  const _HealthSection({required this.items, required this.onRecheck});
+  const _HealthSection({required this.assessment, required this.onRecheck});
 
   @override
   Widget build(BuildContext context) {
-    final hasIssues = items.any((i) => i.severity == HealthSeverity.warn || i.severity == HealthSeverity.err);
+    final a = assessment;
+    final (badgeBg, badgeFg) = switch (a.worst) {
+      HealthSeverity.err => (const Color(0xFFFEE2E2), const Color(0xFFB91C1C)),
+      HealthSeverity.warn => (const Color(0xFFFEF9C3), const Color(0xFF854D0E)),
+      _ => (const Color(0xFFDCFCE7), const Color(0xFF15803D)),
+    };
+    final problems = a.items.where((i) => i.severity != HealthSeverity.ok).length;
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(border: Border.all(color: const Color(0xFFDEE8CB)), borderRadius: BorderRadius.circular(10), color: Colors.white),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
-          const Expanded(child: Text('Состояние системы', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Color(0xFF1B2B1F)))),
+          const Expanded(child: Text('Состояние компьютера', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Color(0xFF1B2B1F)))),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-            decoration: BoxDecoration(
-              color: hasIssues ? const Color(0xFFFEF9C3) : const Color(0xFFDCFCE7),
-              borderRadius: BorderRadius.circular(99),
-            ),
-            child: Text(hasIssues ? 'Требует внимания' : 'Хорошее', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: hasIssues ? const Color(0xFF854D0E) : const Color(0xFF15803D))),
+            decoration: BoxDecoration(color: badgeBg, borderRadius: BorderRadius.circular(99)),
+            child: Text(a.verdict, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: badgeFg)),
           ),
           const SizedBox(width: 8),
           OutlinedButton(
@@ -165,8 +169,24 @@ class _HealthSection extends StatelessWidget {
             child: const Text('Проверить', style: TextStyle(fontSize: 12, color: Color(0xFF44503F))),
           ),
         ]),
+        if (a.performance != null) ...[
+          const SizedBox(height: 10),
+          Row(children: [
+            const Icon(Icons.speed, size: 18, color: Color(0xFF107031)),
+            const SizedBox(width: 8),
+            Text('Производительность: ${a.performance}',
+                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF1B2B1F))),
+            if (a.performanceDetails.isNotEmpty) ...[
+              const SizedBox(width: 8),
+              Flexible(child: Text(a.performanceDetails, style: const TextStyle(fontSize: 12, color: Color(0xFF5C685A)))),
+            ],
+          ]),
+        ],
         const SizedBox(height: 12),
-        ...items.map((item) => _HealthItemWidget(item: item)),
+        Text(problems == 0 ? 'Рекомендаций нет — всё в порядке' : 'Рекомендации ($problems)',
+            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF5C685A))),
+        const SizedBox(height: 8),
+        ...a.items.map((item) => _HealthItemWidget(item: item)),
       ]),
     );
   }
