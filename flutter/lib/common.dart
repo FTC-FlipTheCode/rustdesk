@@ -1153,7 +1153,7 @@ Widget createDialogContent(String text) {
     spans.add(TextSpan(
       text: match.group(0) ?? '',
       style: const TextStyle(
-        color: Colors.blue,
+        color: MyTheme.accent, // [agent] was Colors.blue
         decoration: TextDecoration.underline,
       ),
       recognizer: TapGestureRecognizer()
@@ -1324,7 +1324,7 @@ Color? _msgboxColor(String type) {
   if (type.contains("error") || type == "re-input-password") {
     return Color(0xFFE04F5F);
   }
-  return Color(0xFF2C8CFF);
+  return MyTheme.accent; // [agent] was Color(0xFF2C8CFF)
 }
 
 Widget msgboxIcon(String type) {

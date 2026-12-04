@@ -484,7 +484,7 @@ class AbModel {
         }
         if (hasSynced) {
           BotToast.showText(
-              contentColor: Colors.lightBlue,
+              contentColor: MyTheme.accent, // [agent] was Colors.lightBlue
               text: translate('synced_peer_readded_tip'));
           _syncAllFromRecent = true;
         }

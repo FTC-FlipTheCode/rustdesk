@@ -475,8 +475,8 @@ class _CmHeaderState extends State<_CmHeader>
           begin: Alignment.topRight,
           end: Alignment.bottomLeft,
           colors: [
-            Color(0xff00bfe1),
-            Color(0xff0071ff),
+            Color(0xff2e9e4f), // [agent] brand green, was 0xff00bfe1
+            Color(0xff107031), // [agent] was 0xff0071ff
           ],
         ),
       ),
