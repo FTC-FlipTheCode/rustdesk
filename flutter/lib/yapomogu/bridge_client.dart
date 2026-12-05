@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 
 import 'agent_secret.dart';
+import 'poll_config.dart';
 
 class CompanyInfo {
   final int entityId;
@@ -260,6 +261,18 @@ class BridgeClient {
     if (resp.statusCode == 204) return null;
     if (resp.statusCode >= 400) throw BridgeException(resp.statusCode, resp.body);
     return AgentUpdate.fromJson(jsonDecode(resp.body) as Map<String, dynamic>);
+  }
+
+  /// How often to report (task 25); defaults when the bridge does not answer.
+  Future<PollConfig> fetchConfig(String peerId) async {
+    final resp = await _http.get(Uri.parse('$baseUrl/api/device/$peerId/config'), headers: await _h());
+    if (resp.statusCode != 200) throw BridgeException(resp.statusCode, resp.body);
+    return PollConfig.fromJson(jsonDecode(resp.body) as Map<String, dynamic>);
+  }
+
+  /// The result of the last self-update (task 27): the panel shows a failed one with its log.
+  Future<void> reportUpdate(String peerId, {required int build, required bool ok, String error = '', String log = ''}) async {
+    await _post('/api/device/$peerId/update-report', {'build': build, 'ok': ok, 'error': error, 'log': log});
   }
 
   Future<List<int>> download(String path) async {

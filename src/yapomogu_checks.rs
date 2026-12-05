@@ -24,7 +24,6 @@ use std::{
 };
 
 const TICK: Duration = Duration::from_secs(15);
-const CONFIG_EVERY: Duration = Duration::from_secs(900);
 const DEFAULT_REPORT_EVERY: u64 = 1800;
 const CPU_SAMPLES: u32 = 5;
 const CPU_STEP: Duration = Duration::from_secs(10);
@@ -86,7 +85,14 @@ fn run() {
     let mut fetched_at: Option<Instant> = None;
     let mut states: HashMap<String, State> = HashMap::new();
     loop {
-        if fetched_at.map_or(true, |t| t.elapsed() >= CONFIG_EVERY) {
+        // Task 25: the bridge sets how often the rules are fetched, and can pause the whole fleet.
+        let server = jobs::server_config();
+        if server.paused {
+            thread::sleep(TICK * 4);
+            continue;
+        }
+        let config_every = Duration::from_secs(server.checks_poll_s);
+        if fetched_at.map_or(true, |t| t.elapsed() >= config_every) {
             match fetch(&etag) {
                 Ok(Some((list, tag, every))) => {
                     checks = list;

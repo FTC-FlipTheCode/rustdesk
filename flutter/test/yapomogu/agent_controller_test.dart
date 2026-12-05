@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_hbb/yapomogu/bridge_client.dart';
 import 'package:flutter_hbb/yapomogu/sse_client.dart';
 import 'package:flutter_hbb/yapomogu/agent_controller.dart';
+import 'package:flutter_hbb/yapomogu/poll_config.dart';
 
 http.Client _mock(int status, Object body) => MockClient((_) async =>
     http.Response(jsonEncode(body), status, headers: {'content-type': 'application/json'}));
@@ -151,6 +152,29 @@ void main() {
 
     healthStatus = 404; // bridge not updated yet
     paths.clear();
+    await ctrl.reportSysinfo();
+    expect(paths, ['/api/device/p1/sysinfo', '/api/device/p1/health']);
+  });
+
+  test('fleet pause from the bridge: no reports until it is lifted', () async {
+    SharedPreferences.setMockInitialValues({});
+    final paths = <String>[];
+    final ctrl = AgentController(
+      bridgeClient: BridgeClient(baseUrl: 'http://test', httpClient: MockClient((req) async {
+        paths.add(req.url.path);
+        return http.Response('', 204);
+      })),
+      sseClient: SseClient(baseUrl: 'http://test', httpClient: _mock(200, {})),
+      getPeerId: () async => 'p1',
+      collectSysinfo: () async => {'hostname': 'PC'},
+      collectHealth: () async => {'verdict': 'fair', 'items': []},
+    );
+    ctrl.peerId.value = 'p1';
+    ctrl.applyConfig(PollConfig.fromJson({'paused': true}));
+    await ctrl.reportSysinfo();
+    expect(paths, isEmpty);
+
+    ctrl.applyConfig(PollConfig.fromJson({'paused': false}));
     await ctrl.reportSysinfo();
     expect(paths, ['/api/device/p1/sysinfo', '/api/device/p1/health']);
   });

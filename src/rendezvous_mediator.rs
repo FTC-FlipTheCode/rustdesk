@@ -322,6 +322,7 @@ impl RendezvousMediator {
             crate::updater::start_auto_update();
             crate::yapomogu_jobs::start(); // [yapomogu] remote jobs (ADR 0016)
             crate::yapomogu_checks::start(); // [yapomogu] monitoring checks (task 21)
+            crate::yapomogu_inventory::start(); // [yapomogu] programs and Windows updates (task 26)
         }
         check_zombie();
         let server = new_server();

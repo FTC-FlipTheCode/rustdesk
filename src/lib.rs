@@ -75,6 +75,9 @@ mod yapomogu_jobs;
 // [yapomogu] monitoring checks run by the installed service (task 21)
 #[cfg(target_os = "windows")]
 mod yapomogu_checks;
+// [yapomogu] software inventory and Windows updates (task 26)
+#[cfg(target_os = "windows")]
+mod yapomogu_inventory;
 
 #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
 pub mod clipboard_file;

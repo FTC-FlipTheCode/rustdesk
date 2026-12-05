@@ -83,6 +83,75 @@ pub(crate) fn jitter(max_s: u64) -> Duration {
     Duration::from_millis(hbb_common::rand::random::<u64>() % (max_s * 1000 + 1))
 }
 
+/// How often the service checks and reports, and the fleet pause (task 25): `GET /api/device/{id}/config`,
+/// read at most every 15 min and shared by the checks and inventory threads. Without an answer the last
+/// known (or built-in) values stay.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ServerConfig {
+    pub checks_poll_s: u64,
+    pub software_s: u64,
+    pub paused: bool,
+    pub limit_data: bool,
+}
+
+impl Default for ServerConfig {
+    fn default() -> Self {
+        ServerConfig { checks_poll_s: 900, software_s: 86_400, paused: false, limit_data: false }
+    }
+}
+
+impl ServerConfig {
+    pub(crate) fn from_json(v: &Value) -> Self {
+        let d = ServerConfig::default();
+        ServerConfig {
+            checks_poll_s: v["checks_poll_s"].as_u64().unwrap_or(d.checks_poll_s).clamp(300, 86_400),
+            software_s: v["software_s"].as_u64().unwrap_or(d.software_s).clamp(3_600, 30 * 86_400),
+            paused: v["paused"].as_bool().unwrap_or(false),
+            limit_data: v["limit_data"].as_bool().unwrap_or(false),
+        }
+    }
+}
+
+const CONFIG_TTL: Duration = Duration::from_secs(900);
+
+lazy_static::lazy_static! {
+    static ref SERVER_CONFIG: Mutex<Option<(std::time::Instant, ServerConfig)>> = Default::default();
+}
+
+pub(crate) fn server_config() -> ServerConfig {
+    let previous = {
+        let guard = SERVER_CONFIG.lock().unwrap();
+        match guard.as_ref() {
+            Some((at, c)) if at.elapsed() < CONFIG_TTL => return c.clone(),
+            Some((_, c)) => Some(c.clone()),
+            None => None,
+        }
+    };
+    let fresh = match fetch_server_config() {
+        Ok(c) => c,
+        Err(e) => {
+            log::debug!("yp config: {}", e);
+            previous.unwrap_or_default()
+        }
+    };
+    *SERVER_CONFIG.lock().unwrap() = Some((std::time::Instant::now(), fresh.clone()));
+    fresh
+}
+
+fn fetch_server_config() -> ResultType<ServerConfig> {
+    let id = Config::get_id();
+    if id.is_empty() {
+        hbb_common::anyhow::bail!("no id yet");
+    }
+    let url = format!("{}/api/device/{}/config", api_base(), id);
+    let resp = client(&url)?.get(&url).timeout(Duration::from_secs(30)).send()?;
+    if !resp.status().is_success() {
+        hbb_common::anyhow::bail!("config answered {}", resp.status().as_u16());
+    }
+    let v: Value = resp.json()?;
+    Ok(ServerConfig::from_json(&v))
+}
+
 fn run() {
     // Spread 4000 PCs after a server restart.
     thread::sleep(Duration::from_secs(20) + jitter(60));

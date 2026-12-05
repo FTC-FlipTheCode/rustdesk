@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'bridge_client.dart';
 import 'build_info.dart';
 import 'sse_client.dart';
+import 'poll_config.dart';
 
 /// text — a chat bubble; note — a centred status line; solve / rate — action cards for a ticket.
 enum ChatKind { text, note, solve, rate }
@@ -69,8 +70,11 @@ class AgentController extends GetxController {
   Duration nextReconnectDelay() => reconnectDelay +
       Duration(milliseconds: (_random.nextDouble() * reconnectJitter.inMilliseconds).round());
 
-  static const _sysinfoInterval = Duration(hours: 6);
   Timer? _sysinfoTimer;
+  Timer? _healthTimer;
+  /// Intervals and the fleet pause from the bridge (task 25); built-in values until it answers.
+  PollConfig config = PollConfig.defaults;
+  bool get paused => config.paused;
 
   final Rx<SetupStep> step = SetupStep.inn.obs;
   final RxString peerId = ''.obs;
@@ -130,7 +134,10 @@ class AgentController extends GetxController {
       loadTickets();
       refreshIdentity();
     }
-    if (step.value == SetupStep.waiting || step.value == SetupStep.confirmed) startSysinfoReports();
+    if (step.value == SetupStep.waiting || step.value == SetupStep.confirmed) {
+      // After a reboot or a power cut at a branch every PC starts together: spread the first report.
+      startSysinfoReports(firstDelay: config.startupDelay(_random));
+    }
   }
 
   Future<void> persistState() async {
@@ -207,20 +214,52 @@ class AgentController extends GetxController {
     }
   }
 
-  /// Send the hardware snapshot now and every few hours; failures only wait for the next round.
-  void startSysinfoReports() {
+  bool _reporting = false;
+
+  /// Send the hardware snapshot (and the PC assessment) now — or after [firstDelay] — and then on the
+  /// intervals the bridge set; failures only wait for the next round.
+  void startSysinfoReports({Duration firstDelay = Duration.zero}) {
     if (collectSysinfo == null) return;
+    _reporting = true;
     _sysinfoTimer?.cancel();
-    reportSysinfo();
-    _sysinfoTimer = Timer.periodic(_sysinfoInterval, (_) => reportSysinfo());
+    _healthTimer?.cancel();
+    _sysinfoTimer = Timer(firstDelay, () {
+      reportSysinfo();
+      _scheduleReports();
+    });
+  }
+
+  void _scheduleReports() {
+    _sysinfoTimer?.cancel();
+    _healthTimer?.cancel();
+    if (!_reporting || paused) return;
+    _sysinfoTimer = Timer.periodic(PollConfig.jittered(config.sysinfo, _random), (_) => _sendSnapshot());
+    _healthTimer = Timer.periodic(PollConfig.jittered(config.health, _random), (_) => _sendHealthNow());
+  }
+
+  /// New intervals or the pause from the bridge: reschedule only when something changed.
+  void applyConfig(PollConfig c) {
+    final changed = !c.sameSchedule(config);
+    config = c;
+    if (changed && _reporting) _scheduleReports();
   }
 
   Future<void> reportSysinfo() async {
+    await _sendSnapshot();
+    // Separately, after the snapshot: its slower probes must never cost the bridge the snapshot.
+    await _sendHealthNow();
+  }
+
+  Future<void> _sendSnapshot() async {
+    if (paused) return;
     try {
       final report = await collectSysinfo?.call();
       if (report != null) await bridgeClient.reportSysinfo(await _ensurePeerId(), report);
     } catch (_) {}
-    // Separately, after the snapshot: its slower probes must never cost the bridge the snapshot.
+  }
+
+  Future<void> _sendHealthNow() async {
+    if (paused) return;
     try {
       final health = await collectHealth?.call();
       if (health != null) await sendHealth(health);
@@ -499,6 +538,7 @@ class AgentController extends GetxController {
     _reconnectTimer?.cancel();
     stopPolling();
     _sysinfoTimer?.cancel();
+    _healthTimer?.cancel();
     _sseSub?.cancel();
     super.onClose();
   }
