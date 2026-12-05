@@ -4,6 +4,8 @@ import 'sse_client.dart';
 import 'access_apply.dart';
 import 'access_sync.dart';
 import 'agent_controller.dart';
+import 'build_info.dart';
+import 'icon_refresh.dart';
 import 'sysinfo_collector.dart';
 import 'updater.dart';
 
@@ -23,6 +25,7 @@ class AgentBindings {
       collectHealth: SysinfoCollector().collectHealth,
     ), permanent: true);
     AgentUpdater(bridge: client, getPeerId: getPeerId).start();
+    IconRefresh.runOnce(kYpBuild); // after an update: drop Explorer's cached RustDesk icon
     AccessSync(bridge: client, getPeerId: getPeerId, apply: applyAccessPlan,
         handOverServiceToken: handOverServiceToken).start();
   }
