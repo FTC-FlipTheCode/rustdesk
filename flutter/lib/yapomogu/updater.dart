@@ -133,7 +133,7 @@ class AgentUpdater {
       await marker.write(update.build, DateTime.now());
       // The installer stops every running copy of the agent, this one included: PowerShell outlives
       // us and writes the installer's output and exit code to the log the next start reads.
-      final q = (String s) => s.replaceAll("'", "''");
+      String q(String s) => s.replaceAll("'", "''");
       await Process.start('powershell', [
         '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command',
         "\$l='${q(marker.log.path)}'; & '${q(exe.path)}' --silent-install *>&1 | Out-File -Append -Encoding utf8 \$l; "

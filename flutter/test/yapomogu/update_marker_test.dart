@@ -24,7 +24,7 @@ void main() {
   test('still the old build long after: failure with the install log tail', () async {
     final m = UpdateMarker(dir);
     await m.write(105, DateTime(2026, 12, 5, 10));
-    await File('${dir.path}${Platform.pathSeparator}update.log').writeAsString('line\n' * 10 + 'exit=1603');
+    await File('${dir.path}${Platform.pathSeparator}update.log').writeAsString('${'line\n' * 10}exit=1603');
     expect(await m.outcome(104, DateTime(2026, 12, 5, 10, 10)), isNull); // the installer may still run
     final r = await m.outcome(104, DateTime(2026, 12, 5, 11));
     expect(r!.ok, isFalse);
