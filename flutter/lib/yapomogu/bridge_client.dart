@@ -87,6 +87,15 @@ class AgentTicket {
       date: date, technician: technician, rating: rating ?? this.rating, isOpen: isOpen ?? this.isOpen);
 }
 
+/// The open ticket the next chat message joins (variant A); none — the message starts a new ticket.
+class CurrentTicket {
+  final int id;
+  final String title;
+  const CurrentTicket({required this.id, this.title = ''});
+  factory CurrentTicket.fromJson(Map<String, dynamic> j) =>
+      CurrentTicket(id: j['id'] as int, title: j['title'] as String? ?? '');
+}
+
 /// A newer agent build the bridge wants this computer to install.
 class AgentUpdate {
   final int build;
@@ -228,6 +237,19 @@ class BridgeClient {
     if (resp.statusCode >= 400) throw BridgeException(resp.statusCode, resp.body);
     final list = jsonDecode(utf8.decode(resp.bodyBytes)) as List<dynamic>;
     return list.map((e) => AgentTicket.fromJson(e as Map<String, dynamic>)).toList();
+  }
+
+  /// Where the next chat message goes: the open ticket, or null.
+  Future<CurrentTicket?> currentTicket(String peerId) async {
+    final resp = await _http.get(Uri.parse('$baseUrl/api/device/$peerId/current-ticket'), headers: await _h());
+    if (resp.statusCode >= 400) throw BridgeException(resp.statusCode, resp.body);
+    final t = (jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>)['ticket'];
+    return t == null ? null : CurrentTicket.fromJson(t as Map<String, dynamic>);
+  }
+
+  /// «Новая заявка»: the next messages make a new ticket instead of joining the open one.
+  Future<void> startNewTicket(String peerId) async {
+    await _post('/api/device/$peerId/ticket/new', {});
   }
 
   Future<void> answerSolution(String peerId, int ticketId, {required bool accepted, String comment = ''}) async {

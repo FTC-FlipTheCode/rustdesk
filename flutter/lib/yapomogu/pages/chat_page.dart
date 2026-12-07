@@ -101,6 +101,7 @@ class _ChatPageState extends State<ChatPage> {
           ])),
         ]),
       ),
+      _CurrentTicketStrip(ctrl: ctrl),
       Expanded(
         child: Obx(() {
           final msgs = ctrl.messages.toList();
@@ -170,6 +171,67 @@ class _ChatPageState extends State<ChatPage> {
         ]),
       ),
     ]);
+  }
+}
+
+/// «Пишете в заявку #N · Новая заявка» (variant A): which ticket the next message joins.
+class _CurrentTicketStrip extends StatelessWidget {
+  final AgentController ctrl;
+  const _CurrentTicketStrip({required this.ctrl});
+
+  Future<void> _confirm(BuildContext context, CurrentTicket t) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Начать новую заявку?', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+        content: Text(
+            'Заявка #${t.id} останется у техника, его ответы по ней придут сюда же. '
+            'Следующее сообщение начнёт новую заявку — пишите так, если у вас другая проблема.',
+            style: const TextStyle(fontSize: 13, color: Color(0xFF44503F))),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(backgroundColor: YpColors.lime, foregroundColor: YpColors.onLime),
+            child: const Text('Новая заявка'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) await ctrl.startNewTicket();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Obx(() {
+      final t = ctrl.currentTicket.value;
+      if (t == null) return const SizedBox.shrink();
+      final busy = ctrl.startingNewTicket.value;
+      return Container(
+        padding: const EdgeInsets.fromLTRB(22, 6, 12, 6),
+        decoration: const BoxDecoration(
+            color: Color(0xFFF3FBE3), border: Border(bottom: BorderSide(color: Color(0xFFD9F2A6)))),
+        child: Row(children: [
+          const Icon(Icons.assignment_outlined, size: 16, color: Color(0xFF0E5F2A)),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'Пишете в заявку #${t.id}${t.title.isEmpty ? '' : ' · «${t.title}»'}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 12.5, color: Color(0xFF0E5F2A), fontWeight: FontWeight.w600),
+            ),
+          ),
+          const SizedBox(width: 8),
+          TextButton.icon(
+            onPressed: busy ? null : () => _confirm(context, t),
+            icon: const Icon(Icons.add, size: 16),
+            label: const Text('Новая заявка', style: TextStyle(fontSize: 12.5)),
+            style: TextButton.styleFrom(foregroundColor: const Color(0xFF107031)),
+          ),
+        ]),
+      );
+    });
   }
 }
 

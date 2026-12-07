@@ -89,6 +89,9 @@ class AgentController extends GetxController {
   final RxList<AgentTicket> tickets = <AgentTicket>[].obs;
   final RxBool ticketsLoading = false.obs;
   final RxString ticketsError = ''.obs;
+  /// The ticket the next chat message joins (variant A); null — the message starts a new ticket.
+  final Rxn<CurrentTicket> currentTicket = Rxn<CurrentTicket>();
+  final RxBool startingNewTicket = false.obs;
   /// The event stream to the bridge is open (sidebar "Подключён к серверу").
   final RxBool online = false.obs;
   /// Technician messages that arrived while the chat was not on screen.
@@ -353,6 +356,45 @@ class AgentController extends GetxController {
     online.value = true;
     fetchMissedMessages();
     loadTickets(); // ticket events sent while offline are not replayed
+    refreshCurrentTicket();
+  }
+
+  Future<void> refreshCurrentTicket() async {
+    try {
+      currentTicket.value = await bridgeClient.currentTicket(await _ensurePeerId());
+    } catch (_) {
+      // an older bridge or offline: no strip
+    }
+  }
+
+  /// «Новая заявка»: the open ticket stays with the technician, the next message starts another one.
+  Future<bool> startNewTicket() async {
+    final t = currentTicket.value;
+    if (t == null || startingNewTicket.value) return false;
+    startingNewTicket.value = true;
+    try {
+      await bridgeClient.startNewTicket(await _ensurePeerId());
+    } catch (_) {
+      _note('Не удалось начать новую заявку. Попробуйте ещё раз.', NoteTone.muted);
+      return false;
+    } finally {
+      startingNewTicket.value = false;
+    }
+    currentTicket.value = null;
+    _note('Опишите новую проблему — следующее сообщение начнёт новую заявку. Заявка #${t.id} остаётся у техника',
+        NoteTone.muted);
+    return true;
+  }
+
+  void _trackCurrentTicket(AgentTicket t, bool created) {
+    final current = currentTicket.value;
+    if (created) {
+      currentTicket.value = CurrentTicket(id: t.id, title: t.title);
+    } else if (t.status >= 5) {
+      if (current?.id == t.id) currentTicket.value = null;
+    } else if (current == null) {
+      refreshCurrentTicket(); // reopened: ask the bridge whether it is the current one again
+    }
   }
 
   void _onSseLost() {
@@ -428,6 +470,7 @@ class AgentController extends GetxController {
 
   void onTicketEvent(AgentTicket t, {bool created = false}) {
     _upsertTicket(t);
+    _trackCurrentTicket(t, created);
     final who = t.technician.isEmpty ? '' : ' · ${t.technician}';
     if (created) {
       _note('Заявка #${t.id} создана · «${t.title}»');
