@@ -261,6 +261,18 @@ class BridgeClient {
   Future<void> acceptConsent(String peerId, int version) =>
       _postNoContent('/api/device/$peerId/consent', {'version': version});
 
+  /// Banner statistics (task 36): `impression` or `click`; 204.
+  Future<void> bannerEvent(String peerId, int bannerId, String event) =>
+      _postNoContent('/api/device/$peerId/banner-event', {'banner_id': bannerId, 'event': event});
+
+  /// A banner picture: [path] is relative to the bridge (`/api/...`), fetched with the agent secret.
+  Future<Uint8List> bannerImage(String path) async {
+    if (!path.startsWith('/') || path.startsWith('//')) throw BridgeException(0, 'not a bridge path');
+    final resp = await _http.get(Uri.parse('$baseUrl$path'), headers: await _secretHeaders());
+    if (resp.statusCode != 200) throw BridgeException(resp.statusCode, 'image');
+    return resp.bodyBytes;
+  }
+
   Future<DeviceStatus> deviceStatus(String peerId) async {
     final data = await _get('/api/device/status/$peerId');
     return DeviceStatus.fromJson(data);

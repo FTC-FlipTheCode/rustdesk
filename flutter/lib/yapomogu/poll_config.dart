@@ -1,5 +1,7 @@
 import 'dart:math';
 
+import 'banners.dart';
+
 // [agent] Task 25: how often this agent reports, read from the bridge (`GET /api/device/{id}/config`).
 // Without an answer the agent keeps the built-in values; every interval gets a random spread so a
 // fleet that started together (power came back at a branch) does not report in the same second.
@@ -13,6 +15,8 @@ class PollConfig {
   final int startupMax;
   final bool limitData;
   final bool paused;
+  /// Home screen banners (task 36); none from an older bridge.
+  final List<AgentBanner> banners;
 
   const PollConfig({
     required this.sysinfo,
@@ -23,6 +27,7 @@ class PollConfig {
     required this.startupMax,
     required this.limitData,
     required this.paused,
+    this.banners = const [],
   });
 
   static const defaults = PollConfig(
@@ -56,6 +61,7 @@ class PollConfig {
       startupMax: hi,
       limitData: j['limit_data'] == true,
       paused: j['paused'] == true,
+      banners: AgentBanner.listFromJson(j['banners']),
     );
   }
 

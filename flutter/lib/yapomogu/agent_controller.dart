@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'banners.dart';
 import 'bridge_client.dart';
 import 'build_info.dart';
 import 'sse_client.dart';
@@ -60,10 +61,18 @@ class AgentController extends GetxController {
     this.reconnectDelay = const Duration(seconds: 5),
     this.reconnectJitter = const Duration(seconds: 55),
     Random? random,
+    BannerStore? bannerStore,
+    BannerImageCache? bannerImages,
     DateTime Function()? clock,
   })  : _random = random ?? Random(),
-        _clock = clock ?? DateTime.now;
+        _bannerStore = bannerStore ?? BannerStore(),
+        _clock = clock ?? DateTime.now {
+    _bannerImages = bannerImages ??
+        BannerImageCache(dir: BannerImageCache.defaultDir, fetch: bridgeClient.bannerImage);
+  }
 
+  final BannerStore _bannerStore;
+  late final BannerImageCache _bannerImages;
   final DateTime Function() _clock;
 
   /// Pause before reopening the event stream after it dropped: [reconnectDelay] plus a random
@@ -106,6 +115,10 @@ class AgentController extends GetxController {
   final RxBool consentSaving = false.obs;
   final RxString consentError = ''.obs;
   DateTime? _lastIdentityRefresh;
+
+  /// Home screen banners from the bridge (task 36) and the promos the client closed.
+  final RxList<AgentBanner> banners = <AgentBanner>[].obs;
+  final RxSet<String> closedBanners = <String>{}.obs;
   final RxList<AgentTicket> tickets = <AgentTicket>[].obs;
   final RxBool ticketsLoading = false.obs;
   final RxString ticketsError = ''.obs;
@@ -144,6 +157,7 @@ class AgentController extends GetxController {
     final lastBuild = prefs.getInt('yp_build');
     if (lastBuild != null && lastBuild < kYpBuild) _note('Агент обновлён (сборка $kYpBuild)', NoteTone.good);
     await prefs.setInt('yp_build', kYpBuild);
+    await _loadBanners();
     consentCheckedVersion.value = prefs.getInt('yp_consent_checked') ?? 0;
     final savedStep = prefs.getString('yp_step');
     if (savedStep == null) {
@@ -256,6 +270,50 @@ class AgentController extends GetxController {
     }
     return false;
   }
+
+  // ── Banners (task 36) ───────────────────────────────────────────────────────
+
+  Future<void> _loadBanners() async {
+    try {
+      closedBanners.assignAll(await _bannerStore.closed());
+      if (banners.isEmpty) banners.assignAll(await _bannerStore.lastList());
+    } catch (_) {}
+  }
+
+  /// Outage notices first, then promos the client has not closed.
+  List<AgentBanner> get shownBanners => visibleBanners(banners, closedBanners);
+
+  void _setBanners(List<AgentBanner> list) {
+    String enc(List<AgentBanner> l) => l.map((b) => b.toJson().toString()).join('|');
+    if (enc(list) == enc(banners)) return;
+    banners.assignAll(list);
+    _bannerStore.saveList(list).catchError((_) {});
+  }
+
+  Future<void> closeBanner(AgentBanner b) async {
+    if (!b.canClose) return;
+    closedBanners.add(b.key);
+    try {
+      closedBanners.assignAll(await _bannerStore.close(b, banners));
+    } catch (_) {}
+  }
+
+  /// The home page showed [b]: one impression per banner per day per PC; failures are silent.
+  Future<void> bannerShown(AgentBanner b) async {
+    try {
+      if (await _bannerStore.markImpression(b.id, _clock())) {
+        await bridgeClient.bannerEvent(await _ensurePeerId(), b.id, 'impression');
+      }
+    } catch (_) {}
+  }
+
+  Future<void> bannerClicked(AgentBanner b) async {
+    try {
+      await bridgeClient.bannerEvent(await _ensurePeerId(), b.id, 'click');
+    } catch (_) {}
+  }
+
+  Future<Uint8List?> bannerImage(AgentBanner b) => _bannerImages.load(b);
 
   // On first launch RustDesk may still be generating the ID when onInit runs.
   Future<String> _ensurePeerId() async {
@@ -398,6 +456,7 @@ class AgentController extends GetxController {
   void applyConfig(PollConfig c) {
     final changed = !c.sameSchedule(config);
     config = c;
+    _setBanners(c.banners);
     if (changed && _reporting) _scheduleReports();
   }
 

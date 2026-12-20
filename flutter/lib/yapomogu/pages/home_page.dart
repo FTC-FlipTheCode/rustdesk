@@ -8,6 +8,7 @@ import 'package:flutter_hbb/yapomogu/pages/chat_page.dart';
 import 'package:flutter_hbb/yapomogu/pages/tickets_page.dart';
 import '../bridge_client.dart';
 import 'package:flutter_hbb/yapomogu/pages/sysinfo_page.dart';
+import 'banner_view.dart';
 
 enum AgentTab { home, chat, tickets, sysinfo }
 
@@ -222,6 +223,7 @@ class _HomeContent extends StatelessWidget {
     return SingleChildScrollView(
       padding: const EdgeInsets.all(22),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        BannerList(ctrl: ctrl),
         Obx(() {
           final name = greetingName(ctrl.contactName.value);
           return Text(name.isEmpty ? 'Здравствуйте' : 'Здравствуйте, $name',
