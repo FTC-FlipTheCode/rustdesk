@@ -56,3 +56,10 @@ class YpMark extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SvgPicture.asset('assets/yp_icon.svg', width: size, height: size);
 }
+
+/// WCAG contrast ratio of two opaque colours (1…21); text needs ≥ 4.5 (AA).
+double contrastRatio(Color a, Color b) {
+  final la = a.computeLuminance(), lb = b.computeLuminance();
+  final hi = la > lb ? la : lb, lo = la > lb ? lb : la;
+  return (hi + 0.05) / (lo + 0.05);
+}

@@ -174,6 +174,8 @@ class _ChatPageState extends State<ChatPage> {
   }
 }
 
+const kCurrentTicketStripBg = Color(0xFFF3FBE3);
+
 /// «Пишете в заявку #N · Новая заявка» (variant A): which ticket the next message joins.
 class _CurrentTicketStrip extends StatelessWidget {
   final AgentController ctrl;
@@ -210,24 +212,24 @@ class _CurrentTicketStrip extends StatelessWidget {
       return Container(
         padding: const EdgeInsets.fromLTRB(22, 6, 12, 6),
         decoration: const BoxDecoration(
-            color: Color(0xFFF3FBE3), border: Border(bottom: BorderSide(color: Color(0xFFD9F2A6)))),
+            color: kCurrentTicketStripBg, border: Border(bottom: BorderSide(color: Color(0xFFB9DD7A)))),
         child: Row(children: [
-          const Icon(Icons.assignment_outlined, size: 16, color: Color(0xFF0E5F2A)),
+          const Icon(Icons.assignment_outlined, size: 16, color: YpColors.onLime),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
               'Пишете в заявку #${t.id}${t.title.isEmpty ? '' : ' · «${t.title}»'}',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 12.5, color: Color(0xFF0E5F2A), fontWeight: FontWeight.w600),
+              style: const TextStyle(fontSize: 13, color: YpColors.onLime, fontWeight: FontWeight.w600),
             ),
           ),
           const SizedBox(width: 8),
           TextButton.icon(
             onPressed: busy ? null : () => _confirm(context, t),
             icon: const Icon(Icons.add, size: 16),
-            label: const Text('Новая заявка', style: TextStyle(fontSize: 12.5)),
-            style: TextButton.styleFrom(foregroundColor: const Color(0xFF107031)),
+            label: const Text('Новая заявка', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+            style: TextButton.styleFrom(foregroundColor: YpColors.green),
           ),
         ]),
       );
@@ -262,29 +264,34 @@ class _MessageBubble extends StatelessWidget {
           ],
           Text(msg.content, style: TextStyle(fontSize: 13, color: isIn ? const Color(0xFF1B2B1F) : Colors.white, height: 1.45)),
           const SizedBox(height: 4),
-          Text(msg.time, style: TextStyle(fontSize: 11, color: isIn ? const Color(0xFF6B7768) : Colors.white54)),
+          Text(msg.time, style: TextStyle(fontSize: 11, color: isIn ? YpColors.muted : Colors.white70)),
         ]),
       ),
     );
   }
 }
 
+/// Background, border and text of a status note. The text is dark on the pale chip: the owner could
+/// hardly read the old green-on-green (contrast is checked in the tests, ≥ 7:1).
+(Color, Color, Color) notePalette(NoteTone tone) => switch (tone) {
+      NoteTone.good => (const Color(0xFFF0FDF4), const Color(0xFF86EFAC), const Color(0xFF14532D)),
+      NoteTone.muted => (const Color(0xFFF6FAEC), const Color(0xFFCCD8B8), const Color(0xFF2F3A2C)),
+      NoteTone.info => (const Color(0xFFF3FBE3), const Color(0xFFB9DD7A), YpColors.onLime),
+    };
+
 class _Note extends StatelessWidget {
   final ChatMessage msg;
   const _Note({required this.msg});
   @override
   Widget build(BuildContext context) {
-    final (bg, border, fg) = switch (msg.tone) {
-      NoteTone.good => (const Color(0xFFF0FDF4), const Color(0xFFBBF7D0), const Color(0xFF15803D)),
-      NoteTone.muted => (const Color(0xFFF6FAEC), const Color(0xFFDEE8CB), const Color(0xFF44503F)),
-      NoteTone.info => (const Color(0xFFF3FBE3), const Color(0xFFD9F2A6), const Color(0xFF0E5F2A)),
-    };
+    final (bg, border, fg) = notePalette(msg.tone);
     return Center(
       child: Container(
         margin: const EdgeInsets.symmetric(vertical: 6),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
         decoration: BoxDecoration(color: bg, border: Border.all(color: border), borderRadius: BorderRadius.circular(8)),
-        child: Text(msg.content, textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: fg)),
+        child: Text(msg.content, textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 13, height: 1.35, fontWeight: FontWeight.w600, color: fg)),
       ),
     );
   }
