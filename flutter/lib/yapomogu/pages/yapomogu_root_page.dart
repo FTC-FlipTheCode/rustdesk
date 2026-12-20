@@ -4,6 +4,7 @@ import 'package:get/get.dart';
 import '../agent_controller.dart';
 import 'setup_page.dart';
 import 'home_page.dart';
+import 'consent.dart';
 
 class YapomoguRootPage extends StatelessWidget {
   const YapomoguRootPage({super.key});
@@ -11,16 +12,22 @@ class YapomoguRootPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ctrl = Get.find<AgentController>();
-    return YpTheme(child: Obx(() {
-      switch (ctrl.step.value) {
-        case SetupStep.confirmed:
-          return const AgentHomePage();
-        case SetupStep.rejected:
-          return const _RejectedPage();
-        default:
-          return const SetupPage();
-      }
-    }));
+    return YpTheme(
+      child: Stack(children: [
+        Positioned.fill(child: Obx(() {
+          switch (ctrl.step.value) {
+            case SetupStep.confirmed:
+              return const AgentHomePage();
+            case SetupStep.rejected:
+              return const _RejectedPage();
+            default:
+              return const SetupPage();
+          }
+        })),
+        // A new consent text for a registered PC (task 33): over every screen, until accepted.
+        Positioned.fill(child: ConsentGate(ctrl: ctrl)),
+      ]),
+    );
   }
 }
 

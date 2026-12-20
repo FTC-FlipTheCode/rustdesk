@@ -48,6 +48,7 @@ class _AgentHomePageState extends State<AgentHomePage> with WindowListener {
   void onWindowFocus() {
     _windowActive = true;
     _syncChatVisible();
+    Get.find<AgentController>().refreshIdentityIfStale(); // e.g. a new consent text (task 33)
   }
 
   @override

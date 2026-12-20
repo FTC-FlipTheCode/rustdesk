@@ -31,7 +31,9 @@ class ChatMessage {
 // Shown to clients who cannot be identified (e.g. company INN not found).
 const kYpHotlinePhone = '8 800 775-75-75';
 
-enum SetupStep { inn, contact, needsClarification, waiting, confirmed, rejected }
+/// newCompany — the INN is not in GLPI, the client leaves a connection request (task 34);
+/// newCompanyPending — the request is sent, no chat or tickets until a technician links the PC.
+enum SetupStep { inn, contact, needsClarification, waiting, confirmed, rejected, newCompany, newCompanyPending }
 
 /// The name to greet the client by: "Иванов Иван" → "Иван", "Иванов Иван Петрович" → "Иван Петрович".
 /// Empty when there is no name (or it is a phone number), so the greeting stays plain.
@@ -58,7 +60,11 @@ class AgentController extends GetxController {
     this.reconnectDelay = const Duration(seconds: 5),
     this.reconnectJitter = const Duration(seconds: 55),
     Random? random,
-  }) : _random = random ?? Random();
+    DateTime Function()? clock,
+  })  : _random = random ?? Random(),
+        _clock = clock ?? DateTime.now;
+
+  final DateTime Function() _clock;
 
   /// Pause before reopening the event stream after it dropped: [reconnectDelay] plus a random
   /// share of [reconnectJitter]. When the bridge restarts every agent loses its stream at the same
@@ -86,6 +92,20 @@ class AgentController extends GetxController {
   final RxBool isLoading = false.obs;
   final RxList<ChatMessage> messages = <ChatMessage>[].obs;
   final RxString clarificationHint = ''.obs; // "add_phone" | "add_name"
+  /// The INN of a company that is not in GLPI yet (task 34): the connection request carries it.
+  final RxString newCompanyInn = ''.obs;
+
+  /// Consent text for registration (task 33); null until the bridge answered.
+  final Rxn<ConsentInfo> consent = Rxn<ConsentInfo>();
+  /// The consent version the client ticked on this PC; 0 — not ticked.
+  final RxInt consentCheckedVersion = 0.obs;
+  /// The bridge refused registration for want of consent: ask again on the current step.
+  final RxBool consentAskAgain = false.obs;
+  /// A registered PC must accept this (new) consent text before it goes on: a modal dialog.
+  final Rxn<ConsentInfo> consentToAccept = Rxn<ConsentInfo>();
+  final RxBool consentSaving = false.obs;
+  final RxString consentError = ''.obs;
+  DateTime? _lastIdentityRefresh;
   final RxList<AgentTicket> tickets = <AgentTicket>[].obs;
   final RxBool ticketsLoading = false.obs;
   final RxString ticketsError = ''.obs;
@@ -124,14 +144,23 @@ class AgentController extends GetxController {
     final lastBuild = prefs.getInt('yp_build');
     if (lastBuild != null && lastBuild < kYpBuild) _note('Агент обновлён (сборка $kYpBuild)', NoteTone.good);
     await prefs.setInt('yp_build', kYpBuild);
+    consentCheckedVersion.value = prefs.getInt('yp_consent_checked') ?? 0;
     final savedStep = prefs.getString('yp_step');
-    if (savedStep == null) return;
+    if (savedStep == null) {
+      loadConsent();
+      return;
+    }
+    newCompanyInn.value = prefs.getString('yp_inn') ?? '';
     companyName.value = prefs.getString('yp_company') ?? '';
     entityId.value = prefs.getInt('yp_entity_id') ?? 0;
     contactName.value = prefs.getString('yp_contact_name') ?? '';
     branchName.value = prefs.getString('yp_branch_name') ?? '';
     step.value = SetupStep.values.firstWhere((s) => s.name == savedStep, orElse: () => SetupStep.inn);
-    if (step.value == SetupStep.waiting) startPolling();
+    if (const [SetupStep.inn, SetupStep.contact, SetupStep.needsClarification, SetupStep.newCompany]
+        .contains(step.value)) {
+      loadConsent();
+    }
+    if (step.value == SetupStep.waiting || step.value == SetupStep.newCompanyPending) startPolling();
     if (step.value == SetupStep.confirmed) {
       connectSse();
       loadTickets();
@@ -150,6 +179,82 @@ class AgentController extends GetxController {
     await prefs.setInt('yp_entity_id', entityId.value);
     await prefs.setString('yp_contact_name', contactName.value);
     await prefs.setString('yp_branch_name', branchName.value);
+    await prefs.setString('yp_inn', newCompanyInn.value);
+  }
+
+  // ── Consent to personal data processing (task 33) ──────────────────────────
+
+  /// Read the current consent text; offline — try again on the next attempt.
+  Future<void> loadConsent() async {
+    try {
+      consent.value = await bridgeClient.fetchConsent();
+    } catch (_) {}
+  }
+
+  /// Registration may go on: no consent is required, or the client ticked the current version.
+  bool get consentOk {
+    final c = consent.value;
+    return c == null || !c.required || consentCheckedVersion.value == c.version;
+  }
+
+  Future<void> setConsentChecked(bool checked) async {
+    consentCheckedVersion.value = checked ? (consent.value?.version ?? 0) : 0;
+    if (checked) consentAskAgain.value = false;
+    try {
+      (await SharedPreferences.getInstance()).setInt('yp_consent_checked', consentCheckedVersion.value);
+    } catch (_) {}
+  }
+
+  /// The version to send with a registration request: only one the client ticked.
+  int? get _consentVersionToSend {
+    final v = consentCheckedVersion.value;
+    return v > 0 ? v : null;
+  }
+
+  /// 422 consent_required: the text changed or the tick was lost — show it and ask again.
+  Future<void> _askConsentAgain() async {
+    await loadConsent();
+    await setConsentChecked(false);
+    consentAskAgain.value = true;
+    error.value = 'Отметьте согласие на обработку персональных данных — без него мы не можем подключить компьютер.';
+  }
+
+  bool _consentMissing() {
+    if (consentOk) return false;
+    error.value = 'Отметьте согласие на обработку персональных данных.';
+    return true;
+  }
+
+  /// A registered PC whose accepted version is not the current one gets the modal dialog.
+  void _checkConsent(DeviceStatus s) {
+    consentToAccept.value = s.consent.needsAcceptance ? s.consent : null;
+  }
+
+  /// «Принимаю» in the dialog: 204 closes it; 409 — the text changed meanwhile, show the new one.
+  Future<bool> acceptConsent() async {
+    final c = consentToAccept.value;
+    if (c == null) return true;
+    consentSaving.value = true;
+    consentError.value = '';
+    try {
+      await bridgeClient.acceptConsent(await _ensurePeerId(), c.version);
+      consentToAccept.value = null;
+      return true;
+    } on BridgeException catch (e) {
+      if (e.statusCode == 409) {
+        consentError.value = 'Текст согласия обновился. Прочитайте новую редакцию и подтвердите ещё раз.';
+        try {
+          _checkConsent(await bridgeClient.deviceStatus(await _ensurePeerId()));
+        } catch (_) {}
+      } else {
+        consentError.value = 'Не удалось сохранить согласие. Проверьте интернет и попробуйте ещё раз.';
+      }
+    } catch (_) {
+      consentError.value = 'Не удалось сохранить согласие. Проверьте интернет и попробуйте ещё раз.';
+    } finally {
+      consentSaving.value = false;
+    }
+    return false;
   }
 
   // On first launch RustDesk may still be generating the ID when onInit runs.
@@ -160,6 +265,8 @@ class AgentController extends GetxController {
 
   Future<void> submitInn(String inn) async {
     error.value = '';
+    if (consent.value == null) await loadConsent();
+    if (_consentMissing()) return;
     isLoading.value = true;
     try {
       await _ensurePeerId();
@@ -169,9 +276,14 @@ class AgentController extends GetxController {
       step.value = SetupStep.contact;
       await persistState();
     } on BridgeException catch (e) {
-      error.value = e.statusCode == 404
-          ? 'Организацию с таким ИНН не нашли. Проверьте цифры или позвоните на горячую линию: $kYpHotlinePhone'
-          : 'Ошибка: ${e.detail}';
+      if (e.statusCode == 404) {
+        // Not a dead end (task 34): the client leaves a connection request with this INN.
+        newCompanyInn.value = inn.trim();
+        step.value = SetupStep.newCompany;
+        await persistState();
+      } else {
+        error.value = 'Ошибка: ${e.detail}';
+      }
     } catch (e) {
       error.value = 'Нет соединения с сервером.';
     } finally {
@@ -181,6 +293,7 @@ class AgentController extends GetxController {
 
   Future<void> submitContact({String? phone, String? name}) async {
     error.value = '';
+    if (_consentMissing()) return;
     isLoading.value = true;
     try {
       await _ensurePeerId();
@@ -189,6 +302,7 @@ class AgentController extends GetxController {
         entityId: entityId.value,
         phone: phone?.trim(),
         name: name?.trim(),
+        consentVersion: _consentVersionToSend,
       );
       if (result.status == 'needs_clarification') {
         clarificationHint.value = result.hint ?? '';
@@ -209,12 +323,52 @@ class AgentController extends GetxController {
         await persistState();
         return;
       }
+      if (e.statusCode == 422 && e.detail == 'consent_required') {
+        await _askConsentAgain();
+        return;
+      }
       error.value = 'Ошибка: ${e.detail}';
     } catch (e) {
       error.value = 'Нет соединения с сервером.';
     } finally {
       isLoading.value = false;
     }
+  }
+
+  /// «Отправить заявку» for an unknown INN (task 34): name and phone (+7XXXXXXXXXX) of the client.
+  Future<void> submitNewCompany({required String name, required String phone}) async {
+    error.value = '';
+    if (_consentMissing()) return;
+    isLoading.value = true;
+    try {
+      await bridgeClient.requestNewCompany(
+        peerId: await _ensurePeerId(),
+        inn: newCompanyInn.value,
+        name: name.trim(),
+        phone: phone,
+        consentVersion: _consentVersionToSend,
+      );
+      step.value = SetupStep.newCompanyPending;
+      await persistState();
+      startPolling();
+    } on BridgeException catch (e) {
+      if (e.statusCode == 422 && e.detail == 'consent_required') {
+        await _askConsentAgain();
+      } else {
+        error.value = 'Не удалось отправить заявку (${e.detail}). Попробуйте ещё раз или позвоните: $kYpHotlinePhone';
+      }
+    } catch (_) {
+      error.value = 'Нет соединения с сервером.';
+    } finally {
+      isLoading.value = false;
+    }
+  }
+
+  /// «Изменить ИНН» on the connection request form.
+  Future<void> backToInn() async {
+    error.value = '';
+    step.value = SetupStep.inn;
+    await persistState();
   }
 
   bool _reporting = false;
@@ -299,9 +453,9 @@ class AgentController extends GetxController {
   }
 
   Future<void> _poll() async {
-    if (step.value != SetupStep.waiting) return;
+    if (step.value != SetupStep.waiting && step.value != SetupStep.newCompanyPending) return;
     try {
-      final status = await bridgeClient.deviceStatus(peerId.value);
+      final status = await bridgeClient.deviceStatus(await _ensurePeerId());
       if (status.status == 'confirmed') {
         step.value = SetupStep.confirmed;
         stopPolling();
@@ -313,6 +467,8 @@ class AgentController extends GetxController {
         stopPolling();
         await persistState();
       } else {
+        _checkConsent(status);
+        await _followPending(status.status);
         _scheduleNextPoll();
       }
     } catch (_) {
@@ -320,8 +476,22 @@ class AgentController extends GetxController {
     }
   }
 
+  /// pending_new_company ↔ pending: a technician linked the request to a company in GLPI, or the
+  /// bridge still has the request — show the matching waiting screen.
+  Future<void> _followPending(String status) async {
+    if (status == 'pending_new_company' && step.value != SetupStep.newCompanyPending) {
+      step.value = SetupStep.newCompanyPending;
+      await persistState();
+    } else if (status == 'pending' && step.value == SetupStep.newCompanyPending) {
+      step.value = SetupStep.waiting;
+      await persistState();
+      if (!_reporting) startSysinfoReports();
+    }
+  }
+
   /// Names from a confirmed device's status; empty values never wipe what was saved.
   Future<void> applyStatus(DeviceStatus s) async {
+    _checkConsent(s);
     if (s.contactName.isNotEmpty) contactName.value = s.contactName;
     if (s.companyName.isNotEmpty) companyName.value = s.companyName;
     if (s.branchName.isNotEmpty) branchName.value = s.branchName;
@@ -330,12 +500,22 @@ class AgentController extends GetxController {
 
   /// On start: the technician may have fixed the name or moved the PC to another branch.
   Future<void> refreshIdentity() async {
+    _lastIdentityRefresh = _clock();
     try {
       final s = await bridgeClient.deviceStatus(await _ensurePeerId());
       if (s.status == 'confirmed') await applyStatus(s);
     } catch (_) {
       // offline: keep the saved names
     }
+  }
+
+  /// The window came to the front: re-read the status at most once an hour (a new consent text is
+  /// asked for at the next opening, task 33).
+  void refreshIdentityIfStale() {
+    final last = _lastIdentityRefresh;
+    if (step.value != SetupStep.confirmed) return;
+    if (last != null && _clock().difference(last) < const Duration(hours: 1)) return;
+    refreshIdentity();
   }
 
   void connectSse() {

@@ -25,21 +25,50 @@ class ContactResult {
       );
 }
 
+/// Consent to personal data processing (task 33): `GET /api/consent`, and `consent` in the device status
+/// with the version this PC accepted. An older bridge sends nothing — nothing is required then.
+class ConsentInfo {
+  final bool required;
+  final int version;
+  final String url;
+  final int? acceptedVersion;
+  const ConsentInfo({required this.required, required this.version, this.url = '', this.acceptedVersion});
+
+  static const none = ConsentInfo(required: false, version: 0);
+
+  factory ConsentInfo.fromJson(Map<String, dynamic> j) => ConsentInfo(
+        required: j['required'] == true,
+        version: (j['version'] as num?)?.toInt() ?? 0,
+        url: j['url'] as String? ?? '',
+        acceptedVersion: (j['accepted_version'] as num?)?.toInt(),
+      );
+
+  /// A registered PC must accept this text before it goes on (a new version asks again).
+  bool get needsAcceptance => required && acceptedVersion != version;
+
+  /// Anything to show: an older bridge has no consent text at all.
+  bool get known => required || url.isNotEmpty;
+}
+
 class DeviceStatus {
-  final String status; // "pending", "confirmed", "rejected"
+  final String status; // "pending", "pending_new_company", "confirmed", "rejected"
   final int? glpiContactId;
   // Sent for a confirmed device: who it belongs to (the agent's greeting and sidebar).
   final String contactName;
   final String companyName;
   final String branchName;
+  final ConsentInfo consent;
   DeviceStatus({required this.status, this.glpiContactId, this.contactName = '', this.companyName = '',
-      this.branchName = ''});
+      this.branchName = '', this.consent = ConsentInfo.none});
   factory DeviceStatus.fromJson(Map<String, dynamic> j) => DeviceStatus(
         status: j['status'] as String,
         glpiContactId: j['glpi_contact_id'] as int?,
         contactName: j['contact_name'] as String? ?? '',
         companyName: j['company_name'] as String? ?? '',
         branchName: j['branch_name'] as String? ?? '',
+        consent: j['consent'] is Map<String, dynamic>
+            ? ConsentInfo.fromJson(j['consent'] as Map<String, dynamic>)
+            : ConsentInfo.none,
       );
 }
 
@@ -160,11 +189,24 @@ class BridgeClient {
     return data;
   }
 
+  static String _detail(http.Response resp) {
+    try {
+      final d = jsonDecode(utf8.decode(resp.bodyBytes));
+      if (d is Map && d['detail'] != null) return d['detail'].toString();
+    } catch (_) {}
+    return resp.body;
+  }
+
+  /// A POST the bridge answers with 204 and no body.
+  Future<void> _postNoContent(String path, Map<String, dynamic> body) async {
+    final resp = await _http.post(Uri.parse('$baseUrl$path'), headers: await _h(), body: jsonEncode(body));
+    if (resp.statusCode >= 400) throw BridgeException(resp.statusCode, _detail(resp));
+  }
+
   Future<Map<String, dynamic>> _get(String path) async {
     final resp = await _http.get(Uri.parse('$baseUrl$path'), headers: await _h());
-    final data = jsonDecode(resp.body);
-    if (resp.statusCode >= 400) throw BridgeException(resp.statusCode, (data is Map ? data['detail'] : resp.body).toString());
-    return data as Map<String, dynamic>;
+    if (resp.statusCode >= 400) throw BridgeException(resp.statusCode, _detail(resp));
+    return jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>;
   }
 
   Future<CompanyInfo> identifyCompany(String inn, String peerId) async {
@@ -177,15 +219,47 @@ class BridgeClient {
     required int entityId,
     String? phone,
     String? name,
+    int? consentVersion,
   }) async {
     final data = await _post('/api/identify/contact', {
       'peer_id': peerId,
       'entity_id': entityId,
       if (phone != null) 'phone': phone,
       if (name != null) 'name': name,
+      if (consentVersion != null) 'consent_version': consentVersion,
     });
     return ContactResult.fromJson(data);
   }
+
+  /// Task 34: the INN is not in GLPI — leave a connection request; the answer is `pending_new_company`.
+  Future<String> requestNewCompany({
+    required String peerId,
+    required String inn,
+    required String name,
+    required String phone,
+    int? consentVersion,
+  }) async {
+    final data = await _post('/api/identify/new-company', {
+      'peer_id': peerId,
+      'inn': inn,
+      'name': name,
+      'phone': phone,
+      if (consentVersion != null) 'consent_version': consentVersion,
+    });
+    return data['status'] as String? ?? 'pending_new_company';
+  }
+
+  /// The current consent text (task 33); [ConsentInfo.none] from an older bridge that does not know it.
+  Future<ConsentInfo> fetchConsent() async {
+    final resp = await _http.get(Uri.parse('$baseUrl/api/consent'), headers: await _h());
+    if (resp.statusCode == 404) return ConsentInfo.none;
+    if (resp.statusCode != 200) throw BridgeException(resp.statusCode, _detail(resp));
+    return ConsentInfo.fromJson(jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>);
+  }
+
+  /// A registered PC accepts consent text [version]; 409 `consent_version_stale` — the text changed meanwhile.
+  Future<void> acceptConsent(String peerId, int version) =>
+      _postNoContent('/api/device/$peerId/consent', {'version': version});
 
   Future<DeviceStatus> deviceStatus(String peerId) async {
     final data = await _get('/api/device/status/$peerId');
@@ -289,7 +363,7 @@ class BridgeClient {
   Future<PollConfig> fetchConfig(String peerId) async {
     final resp = await _http.get(Uri.parse('$baseUrl/api/device/$peerId/config'), headers: await _h());
     if (resp.statusCode != 200) throw BridgeException(resp.statusCode, resp.body);
-    return PollConfig.fromJson(jsonDecode(resp.body) as Map<String, dynamic>);
+    return PollConfig.fromJson(jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>);
   }
 
   /// The result of the last self-update (task 27): the panel shows a failed one with its log.

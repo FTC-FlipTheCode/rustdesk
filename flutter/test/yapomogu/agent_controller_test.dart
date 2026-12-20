@@ -39,13 +39,13 @@ void main() {
     expect(ctrl.entityId.value, 5);
   });
 
-  test('submitInn 404 sets error and stays on inn', () async {
+  test('submitInn 404 offers a connection request for the unknown company (task 34)', () async {
     final ctrl = _makeController(_mock(404, {'detail': 'company_not_found'}));
     await Future.delayed(Duration.zero);
-    await ctrl.submitInn('0000000000');
-    expect(ctrl.step.value, SetupStep.inn);
-    expect(ctrl.error.value, contains('не нашли'));
-    expect(ctrl.error.value, contains(kYpHotlinePhone));
+    await ctrl.submitInn(' 0000000000 ');
+    expect(ctrl.step.value, SetupStep.newCompany);
+    expect(ctrl.newCompanyInn.value, '0000000000');
+    expect(ctrl.error.value, isEmpty);
   });
 
   test('submitInn re-reads peer id when it was empty at startup', () async {
