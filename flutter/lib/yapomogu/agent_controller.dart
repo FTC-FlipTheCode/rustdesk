@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'agent_secret.dart';
 import 'banners.dart';
 import 'bridge_client.dart';
 import 'build_info.dart';
@@ -530,6 +531,12 @@ class AgentController extends GetxController {
         await _followPending(status.status);
         _scheduleNextPoll();
       }
+    } on BridgeException catch (e) {
+      if (isRegistrationForgotten(e)) {
+        await forgetRegistration();
+      } else {
+        _scheduleNextPoll();
+      }
     } catch (_) {
       _scheduleNextPoll();
     }
@@ -563,9 +570,48 @@ class AgentController extends GetxController {
     try {
       final s = await bridgeClient.deviceStatus(await _ensurePeerId());
       if (s.status == 'confirmed') await applyStatus(s);
+    } on BridgeException catch (e) {
+      if (isRegistrationForgotten(e)) await forgetRegistration();
     } catch (_) {
       // offline: keep the saved names
     }
+  }
+
+  /// The bridge no longer knows this PC: an admin pressed «Сбросить регистрацию» in the panel (the
+  /// RustDesk ID survives a reinstall, so the bridge would otherwise keep the old employee).
+  static bool isRegistrationForgotten(BridgeException e) => e.statusCode == 404 && e.detail == 'device_not_found';
+
+  /// Forget the employee, company and agent key and start over from the INN screen.
+  Future<void> forgetRegistration() async {
+    if (step.value != SetupStep.confirmed && step.value != SetupStep.waiting &&
+        step.value != SetupStep.newCompanyPending) {
+      return; // already registering: nothing to forget
+    }
+    stopPolling();
+    _sseGen++;
+    _reconnectTimer?.cancel();
+    _sseSub?.cancel();
+    _sseSub = null;
+    _reporting = false;
+    _sysinfoTimer?.cancel();
+    _healthTimer?.cancel();
+    online.value = false;
+    messages.clear();
+    tickets.clear();
+    currentTicket.value = null;
+    unreadChat.value = 0;
+    contactName.value = '';
+    companyName.value = '';
+    branchName.value = '';
+    entityId.value = 0;
+    newCompanyInn.value = '';
+    await AgentSecret.forget();
+    final prefs = await SharedPreferences.getInstance();
+    for (final k in const ['yp_step', 'yp_company', 'yp_entity_id', 'yp_contact_name', 'yp_branch_name', 'yp_inn']) {
+      await prefs.remove(k);
+    }
+    step.value = SetupStep.inn;
+    loadConsent();
   }
 
   /// The window came to the front: re-read the status at most once an hour (a new consent text is
@@ -596,6 +642,7 @@ class AgentController extends GetxController {
     fetchMissedMessages();
     loadTickets(); // ticket events sent while offline are not replayed
     refreshCurrentTicket();
+    refreshIdentity(); // the registration may have been reset while the stream was down
   }
 
   Future<void> refreshCurrentTicket() async {
@@ -670,6 +717,10 @@ class AgentController extends GetxController {
 
   /// One SSE event: a technician's chat message, or a ticket status change.
   void handleEvent(Map<String, dynamic> event) {
+    if (event['type'] == 'registration_reset') {
+      forgetRegistration();
+      return;
+    }
     if (event['type'] == 'ticket') {
       onTicketEvent(AgentTicket.fromJson(event['ticket'] as Map<String, dynamic>), created: event['created'] == true);
       return;
