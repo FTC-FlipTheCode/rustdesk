@@ -294,6 +294,8 @@ class _UpgradeCardState extends State<_UpgradeCard> {
         _sending = false;
         if (e.statusCode == 403) {
           _hidden = true;
+        } else if (e.detail.contains('nothing_to_offer')) {
+          _error = 'Данные проверки устарели. Нажмите «Обновить» вверху и попробуйте ещё раз.';
         } else {
           _error = 'Не получилось отправить. Попробуйте позже или напишите нам в чат.';
         }
