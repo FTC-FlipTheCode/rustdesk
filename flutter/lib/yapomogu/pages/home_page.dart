@@ -5,7 +5,7 @@ import '../agent_controller.dart';
 import '../theme.dart';
 import 'package:flutter_hbb/common.dart' show gFFI;
 import 'package:flutter_hbb/yapomogu/pages/chat_page.dart';
-import 'package:flutter_hbb/yapomogu/pages/tickets_page.dart';
+import 'package:flutter_hbb/yapomogu/pages/tickets_page.dart' show StatusPill, ticketDate;
 import '../bridge_client.dart';
 import 'package:flutter_hbb/yapomogu/pages/sysinfo_page.dart';
 import 'banner_view.dart';
@@ -61,6 +61,11 @@ class _AgentHomePageState extends State<AgentHomePage> with WindowListener {
   @override
   void onWindowMinimize() => onWindowBlur();
 
+  void _openChat({required bool history}) {
+    Get.find<AgentController>().showHistory.value = history;
+    _go(AgentTab.chat);
+  }
+
   /// Every tab switch goes through here, so the unread badge knows when the chat is on screen.
   void _go(AgentTab tab) {
     setState(() => _tab = tab);
@@ -81,10 +86,11 @@ class _AgentHomePageState extends State<AgentHomePage> with WindowListener {
 
   Widget _content(AgentController ctrl) {
     switch (_tab) {
-      case AgentTab.home:  return _HomeContent(ctrl: ctrl, onGoChat: () => _go(AgentTab.chat),
-          onGoTickets: () => _go(AgentTab.tickets));
-      case AgentTab.chat:  return const ChatPage();
-      case AgentTab.tickets: return TicketsPage(onOpenChat: () => _go(AgentTab.chat));
+      case AgentTab.home:  return _HomeContent(ctrl: ctrl, onGoChat: () => _openChat(history: false),
+          onGoTickets: () => _openChat(history: true));
+      case AgentTab.chat:
+      case AgentTab.tickets: // «Мои заявки» is the chat's «История» since task 43
+        return const ChatPage();
       case AgentTab.sysinfo: return const SysinfoPage();
     }
   }
@@ -130,10 +136,10 @@ class _Sidebar extends StatelessWidget {
             padding: const EdgeInsets.all(10),
             child: Obx(() => Column(children: [
               _navItem(AgentTab.home, Icons.home_outlined, 'Главная'),
+              // One place for questions (task 43): the chat, with «История» on top of it.
               _navItem(AgentTab.chat, Icons.chat_bubble_outline, 'Чат с IT-отделом',
-                badge: ctrl.unreadChat.value, strongBadge: true),
-              _navItem(AgentTab.tickets, Icons.receipt_long_outlined, 'Мои заявки',
-                badge: ctrl.tickets.where((t) => t.awaitsConfirmation).length),
+                badge: ctrl.unreadChat.value + ctrl.tickets.where((t) => t.awaitsConfirmation).length,
+                strongBadge: true),
               _navItem(AgentTab.sysinfo, Icons.computer_outlined, 'Мой компьютер'),
             ])),
           ),
@@ -332,7 +338,7 @@ class _ChatCta extends StatelessWidget {
           const Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text('Написать в IT-отдел', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: Colors.white)),
             SizedBox(height: 3),
-            Text('Опишите проблему — заявка создастся сама', style: TextStyle(fontSize: 12, color: Color(0xFFD9F2A6))),
+            Text('Опишите проблему — техник ответит в чате', style: TextStyle(fontSize: 12, color: Color(0xFFD9F2A6))),
           ])),
           const Icon(Icons.chevron_right, color: Colors.white),
         ]),

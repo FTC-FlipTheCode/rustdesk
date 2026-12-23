@@ -23,7 +23,7 @@ void main() {
     }
   });
 
-  test('«Пишете в заявку #N» strip and the time under a technician message', () {
+  test('the question strip and the time under a technician message', () {
     expect(contrastRatio(YpColors.onLime, kCurrentTicketStripBg), greaterThanOrEqualTo(7));
     expect(contrastRatio(YpColors.green, kCurrentTicketStripBg), greaterThanOrEqualTo(4.5));
     expect(contrastRatio(YpColors.muted, const Color(0xFFF3FBE3)), greaterThanOrEqualTo(4.5));
@@ -40,6 +40,6 @@ void main() {
         technician: 'Алексей Петров'));
     ctrl.onTicketEvent(const AgentTicket(id: 17453, title: 'Почта', status: 2, statusLabel: 'В работе'));
     expect(ctrl.messages.map((m) => m.content),
-        ['Заявка #17452 взята в работу · Алексей Петров', 'Заявка #17453 взята в работу']);
+        ['Вопрос «Принтер» взят в работу · Алексей Петров', 'Вопрос «Почта» взят в работу']);
   });
 }

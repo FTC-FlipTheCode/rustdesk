@@ -3,18 +3,18 @@ import '../theme.dart';
 import 'package:get/get.dart';
 import '../agent_controller.dart';
 import '../bridge_client.dart';
-import 'chat_page.dart' show RateCard;
+import 'chat_page.dart' show AssistantBubble, MessageBubble, NoteChip, RateCard, SolveCard;
 
-/// «Мои заявки»: GLPI tickets of this computer, live statuses, confirm a solution, rate closed ones.
-class TicketsPage extends StatefulWidget {
-  final VoidCallback? onOpenChat;
-  const TicketsPage({super.key, this.onOpenChat});
+/// «История» in the chat tab (task 43): every question of this computer (GLPI tickets, also ones a
+/// technician made by phone) and, opened, its whole conversation. An open one can be continued in the chat.
+class HistoryView extends StatefulWidget {
+  const HistoryView({super.key});
   @override
-  State<TicketsPage> createState() => _TicketsPageState();
+  State<HistoryView> createState() => _HistoryViewState();
 }
 
-class _TicketsPageState extends State<TicketsPage> {
-  bool _showOpen = true;
+class _HistoryViewState extends State<HistoryView> {
+  AgentTicket? _open;
 
   @override
   void initState() {
@@ -25,68 +25,226 @@ class _TicketsPageState extends State<TicketsPage> {
   @override
   Widget build(BuildContext context) {
     final ctrl = Get.find<AgentController>();
-    return Column(children: [
-      Container(
-        padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
-        decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Color(0xFFDEE8CB))), color: Colors.white),
-        child: Row(children: [
-          const Expanded(child: Text('Мои заявки', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: Color(0xFF1B2B1F)))),
-          Obx(() => TextButton.icon(
-                onPressed: ctrl.ticketsLoading.value ? null : ctrl.loadTickets,
-                icon: const Icon(Icons.refresh, size: 16),
-                label: Text(ctrl.ticketsLoading.value ? 'Обновляем…' : 'Обновить', style: const TextStyle(fontSize: 12)),
-              )),
+    final open = _open;
+    if (open != null) {
+      // The list may have a newer copy of this ticket (status, rating).
+      return Obx(() => TicketThread(
+            ticket: ctrl.tickets.firstWhereOrNull((t) => t.id == open.id) ?? open,
+            onBack: () => setState(() => _open = null),
+          ));
+    }
+    return Obx(() {
+      final all = ctrl.tickets.toList();
+      final open = all.where((t) => t.isOpen).toList();
+      final closed = all.where((t) => !t.isOpen).toList();
+      return ListView(padding: const EdgeInsets.fromLTRB(20, 14, 20, 20), children: [
+        Row(children: [
+          const Expanded(
+              child: Text('Ваши вопросы в IT-отдел — нажмите, чтобы посмотреть переписку',
+                  style: TextStyle(fontSize: 12.5, color: YpColors.muted))),
+          TextButton.icon(
+            onPressed: ctrl.ticketsLoading.value ? null : () => ctrl.loadTickets(refresh: true),
+            icon: const Icon(Icons.refresh, size: 16),
+            label: Text(ctrl.ticketsLoading.value ? 'Обновляем…' : 'Обновить', style: const TextStyle(fontSize: 12)),
+          ),
         ]),
-      ),
-      Expanded(
-        child: Obx(() {
-          final all = ctrl.tickets.toList();
-          final open = all.where((t) => t.isOpen).toList();
-          final closed = all.where((t) => !t.isOpen).toList();
-          final shown = _showOpen ? open : closed;
-          return ListView(padding: const EdgeInsets.all(20), children: [
-            Align(
-              alignment: Alignment.centerLeft,
-              child: Container(
-                decoration: BoxDecoration(border: Border.all(color: const Color(0xFFDEE8CB)), borderRadius: BorderRadius.circular(8)),
-                child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  _toggleBtn('Открытые (${open.length})', _showOpen, () => setState(() => _showOpen = true)),
-                  _toggleBtn('Закрытые (${closed.length})', !_showOpen, () => setState(() => _showOpen = false)),
-                ]),
-              ),
+        const SizedBox(height: 8),
+        if (ctrl.ticketsError.value.isNotEmpty)
+          _empty(ctrl.ticketsError.value)
+        else if (all.isEmpty && !ctrl.ticketsLoading.value)
+          _empty('Пока пусто. Напишите в чат, что случилось, — вопрос появится здесь.')
+        else ...[
+          ...open.map((t) => _HistoryRow(ticket: t, onTap: () => setState(() => _open = t))),
+          if (closed.isNotEmpty) ...[
+            const Padding(
+              padding: EdgeInsets.fromLTRB(2, 12, 0, 6),
+              child: Text('Решённые', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: YpColors.muted)),
             ),
-            const SizedBox(height: 14),
-            if (ctrl.ticketsError.value.isNotEmpty)
-              _empty(ctrl.ticketsError.value)
-            else if (shown.isEmpty && !ctrl.ticketsLoading.value)
-              _empty(_showOpen ? 'Нет открытых заявок.\nОпишите проблему в чате с IT отделом — заявка создастся сама.' : 'Закрытых заявок пока нет.')
-            else
-              ...shown.map((t) => _TicketRow(ticket: t, onOpenChat: widget.onOpenChat)),
-            const SizedBox(height: 10),
-            const Text('Здесь все заявки по этому компьютеру, в том числе созданные техником по телефону.',
-                style: TextStyle(fontSize: 12, color: Color(0xFF6B7768))),
-          ]);
-        }),
-      ),
-    ]);
+            ...closed.map((t) => _HistoryRow(ticket: t, onTap: () => setState(() => _open = t))),
+          ],
+        ],
+      ]);
+    });
   }
 
   Widget _empty(String text) => Padding(
         padding: const EdgeInsets.all(40),
-        child: Text(text, textAlign: TextAlign.center, style: const TextStyle(fontSize: 14, color: Color(0xFF6B7768), height: 1.6)),
+        child: Text(text, textAlign: TextAlign.center, style: const TextStyle(fontSize: 14, color: YpColors.muted, height: 1.6)),
       );
+}
 
-  Widget _toggleBtn(String label, bool active, VoidCallback onTap) => GestureDetector(
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
-          decoration: BoxDecoration(
-            color: active ? const Color(0xFF107031) : Colors.transparent,
-            borderRadius: BorderRadius.circular(6),
-          ),
-          child: Text(label, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: active ? Colors.white : const Color(0xFF5C685A))),
+class _HistoryRow extends StatelessWidget {
+  final AgentTicket ticket;
+  final VoidCallback onTap;
+  const _HistoryRow({required this.ticket, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final t = ticket;
+    final meta = [ticketDate(t.date), t.technician].where((x) => x.isNotEmpty).join(' · ');
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Material(
+        color: t.awaitsConfirmation ? const Color(0xFFF0FDF4) : Colors.white,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(10),
+          side: BorderSide(color: t.awaitsConfirmation ? const Color(0xFF86EFAC) : const Color(0xFFDEE8CB), width: 1.5),
         ),
-      );
+        child: InkWell(
+          borderRadius: BorderRadius.circular(10),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Row(children: [
+              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(t.title.isEmpty ? 'Вопрос №${t.id}' : t.title,
+                    maxLines: 2, overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                if (meta.isNotEmpty) ...[
+                  const SizedBox(height: 3),
+                  Text(meta, style: const TextStyle(fontSize: 12, color: Color(0xFF5C685A))),
+                ],
+              ])),
+              const SizedBox(width: 10),
+              if (!t.isOpen && t.rating != null)
+                Text('★' * t.rating! + '☆' * (5 - t.rating!), style: const TextStyle(fontSize: 15, color: Color(0xFFF59E0B)))
+              else if (!t.isOpen)
+                const Text('Оцените', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF92400E)))
+              else
+                StatusPill(t),
+              const SizedBox(width: 4),
+              const Icon(Icons.chevron_right, color: YpColors.muted),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// One question's whole conversation, older pages on demand; below it what can be done with it.
+class TicketThread extends StatefulWidget {
+  final AgentTicket ticket;
+  final VoidCallback onBack;
+  const TicketThread({super.key, required this.ticket, required this.onBack});
+  @override
+  State<TicketThread> createState() => _TicketThreadState();
+}
+
+class _TicketThreadState extends State<TicketThread> {
+  final List<AgentMessage> _messages = [];
+  bool _more = false;
+  bool _loading = true;
+  bool _failed = false;
+  bool _continuing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load({bool older = false}) async {
+    setState(() {
+      _loading = true;
+      _failed = false;
+    });
+    try {
+      final page = await Get.find<AgentController>()
+          .ticketHistory(widget.ticket.id, before: older && _messages.isNotEmpty ? _messages.first.id : null);
+      if (!mounted) return;
+      setState(() {
+        if (older) {
+          _messages.insertAll(0, page.messages);
+        } else {
+          _messages
+            ..clear()
+            ..addAll(page.messages);
+        }
+        _more = page.more;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _failed = true);
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _continue() async {
+    setState(() => _continuing = true);
+    final error = await Get.find<AgentController>().continueTicket(widget.ticket);
+    if (!mounted) return;
+    setState(() => _continuing = false);
+    if (error != null) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = widget.ticket;
+    final ctrl = Get.find<AgentController>();
+    final isChat = ctrl.chatTicket.value?.id == t.id;
+    return Column(children: [
+      Container(
+        padding: const EdgeInsets.fromLTRB(8, 6, 16, 6),
+        decoration: const BoxDecoration(color: Colors.white, border: Border(bottom: BorderSide(color: Color(0xFFDEE8CB)))),
+        child: Row(children: [
+          IconButton(onPressed: widget.onBack, icon: const Icon(Icons.arrow_back, size: 20), tooltip: 'К списку'),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(t.title.isEmpty ? 'Вопрос №${t.id}' : t.title, maxLines: 1, overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+            Text(['№${t.id}', ticketDate(t.date), t.technician].where((x) => x.isNotEmpty).join(' · '),
+                style: const TextStyle(fontSize: 11.5, color: YpColors.muted)),
+          ])),
+          if (t.isOpen && !t.awaitsConfirmation) StatusPill(t),
+        ]),
+      ),
+      Expanded(
+        child: ListView(padding: const EdgeInsets.all(16), children: [
+          if (_more)
+            Center(child: TextButton(onPressed: _loading ? null : () => _load(older: true), child: const Text('Показать раньше'))),
+          if (_failed)
+            Center(child: TextButton(onPressed: _load, child: const Text('Не удалось загрузить. Повторить'))),
+          if (!_loading && !_failed && _messages.isEmpty)
+            const Padding(
+              padding: EdgeInsets.all(24),
+              child: Text('Переписки по этому вопросу нет: его завели по телефону или до обновления агента.',
+                  textAlign: TextAlign.center, style: TextStyle(fontSize: 13, color: YpColors.muted)),
+            ),
+          for (final m in _messages) _entry(m),
+          if (_loading && _messages.isEmpty) const Center(child: Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator())),
+          if (t.awaitsConfirmation) SolveCard(ticket: t),
+          if (!t.isOpen && t.rating == null) RateCard(ticket: t, onDone: () {}),
+        ]),
+      ),
+      if (t.isOpen && !t.awaitsConfirmation)
+        Container(
+          padding: const EdgeInsets.all(12),
+          decoration: const BoxDecoration(border: Border(top: BorderSide(color: Color(0xFFDEE8CB)))),
+          child: Row(children: [
+            Expanded(
+              child: Text(isChat ? 'Это ваш текущий вопрос — пишите о нём в чате.' : 'Хотите дописать по этому вопросу?',
+                  style: const TextStyle(fontSize: 12.5, color: Color(0xFF44503F))),
+            ),
+            ElevatedButton(
+              onPressed: _continuing
+                  ? null
+                  : isChat
+                      ? () => ctrl.showHistory.value = false
+                      : _continue,
+              style: ElevatedButton.styleFrom(backgroundColor: YpColors.lime, foregroundColor: YpColors.onLime),
+              child: Text(isChat ? 'Открыть чат' : 'Продолжить в чате'),
+            ),
+          ]),
+        ),
+    ]);
+  }
+
+  Widget _entry(AgentMessage m) {
+    final msg = ChatMessage.fromBridge(m, time: chatTime(m.localTime));
+    if (msg.kind == ChatKind.note) return NoteChip(msg: msg);
+    if (msg.assistant) return AssistantBubble(msg: msg);
+    return MessageBubble(msg: msg);
+  }
 }
 
 /// Colours of a status pill by GLPI status.
@@ -120,81 +278,3 @@ String ticketDate(String raw) {
   return '${d.day} ${months[d.month - 1]}, ${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
 }
 
-class _TicketRow extends StatelessWidget {
-  final AgentTicket ticket;
-  final VoidCallback? onOpenChat;
-  const _TicketRow({required this.ticket, this.onOpenChat});
-
-  void _rate(BuildContext context, AgentTicket t) {
-    showDialog(
-      context: context,
-      builder: (ctx) => Dialog(
-        child: SizedBox(width: 440, child: RateCard(ticket: t, onDone: () => Navigator.pop(ctx))),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final t = ticket;
-    final ctrl = Get.find<AgentController>();
-    final meta = [
-      if (t.date.isNotEmpty) 'Создана ${ticketDate(t.date)}',
-      if (t.technician.isNotEmpty) 'Исполнитель: ${t.technician}',
-    ].join(' · ');
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: t.awaitsConfirmation ? const Color(0xFFF0FDF4) : Colors.white,
-        border: Border.all(color: t.awaitsConfirmation ? const Color(0xFF86EFAC) : const Color(0xFFDEE8CB), width: 1.5),
-        borderRadius: BorderRadius.circular(10),
-      ),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          SizedBox(width: 56, child: Text('#${t.id}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF5C685A)))),
-          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(t.title, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
-            if (meta.isNotEmpty) ...[
-              const SizedBox(height: 3),
-              Text(meta, style: const TextStyle(fontSize: 12, color: Color(0xFF5C685A))),
-            ],
-          ])),
-          const SizedBox(width: 10),
-          if (!t.isOpen && t.rating != null)
-            Text('★' * t.rating! + '☆' * (5 - t.rating!), style: const TextStyle(fontSize: 15, color: Color(0xFFF59E0B)))
-          else if (!t.isOpen)
-            TextButton(onPressed: () => _rate(context, t), child: const Text('Оценить работу'))
-          else
-            StatusPill(t),
-        ]),
-        if (t.awaitsConfirmation) ...[
-          const SizedBox(height: 10),
-          Padding(
-            padding: const EdgeInsets.only(left: 56),
-            child: Row(children: [
-              ElevatedButton(
-                onPressed: () async {
-                  if (await ctrl.answerSolution(t, accepted: true) && context.mounted) {
-                    _rate(context, ctrl.tickets.firstWhereOrNull((x) => x.id == t.id) ?? t);
-                  }
-                },
-                style: ElevatedButton.styleFrom(backgroundColor: YpColors.lime, foregroundColor: YpColors.onLime),
-                child: const Text('Проблема решена'),
-              ),
-              const SizedBox(width: 8),
-              OutlinedButton(
-                onPressed: () async {
-                  await ctrl.answerSolution(t, accepted: false);
-                  onOpenChat?.call();
-                },
-                style: OutlinedButton.styleFrom(foregroundColor: const Color(0xFFDC2626), side: const BorderSide(color: Color(0xFFFECACA))),
-                child: const Text('Нет, осталась'),
-              ),
-            ]),
-          ),
-        ],
-      ]),
-    );
-  }
-}

@@ -6,6 +6,7 @@ import 'package:get/get.dart';
 import '../agent_controller.dart';
 import '../bridge_client.dart';
 import '../screenshot.dart';
+import 'tickets_page.dart' show HistoryView;
 
 class ChatPage extends StatefulWidget {
   const ChatPage({super.key});
@@ -42,6 +43,12 @@ class _ChatPageState extends State<ChatPage> {
     _scrollDown();
   }
 
+  /// A quick reply under an assistant question is sent like typed text.
+  Future<void> _reply(AgentController ctrl, String option) async {
+    await ctrl.sendMessage(option);
+    _scrollDown();
+  }
+
   Future<void> _screenshot(AgentController ctrl) async {
     setState(() => _capturing = true);
     Uint8List? png;
@@ -63,7 +70,7 @@ class _ChatPageState extends State<ChatPage> {
         content: SizedBox(
           width: 460,
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text('Снимок увидят только сотрудники IT-отдела. Он попадёт в чат и в заявку.',
+            const Text('Снимок увидят только сотрудники IT-отдела.',
                 style: TextStyle(fontSize: 12.5, color: Color(0xFF5C685A))),
             const SizedBox(height: 12),
             ClipRRect(borderRadius: BorderRadius.circular(8),
@@ -91,20 +98,33 @@ class _ChatPageState extends State<ChatPage> {
     final ctrl = Get.find<AgentController>();
     return Column(children: [
       Container(
-        padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 16),
+        padding: const EdgeInsets.fromLTRB(22, 12, 22, 0),
         decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Color(0xFFDEE8CB))), color: Colors.white),
-        child: const Row(children: [
-          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('Чат с IT-отделом', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: Color(0xFF1B2B1F))),
-            SizedBox(height: 2),
-            Text('Опишите проблему — техник ответит здесь', style: TextStyle(fontSize: 12, color: Color(0xFF5C685A))),
-          ])),
-        ]),
+        child: Obx(() => Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+          _TabLabel('Чат', active: !ctrl.showHistory.value, onTap: () => ctrl.showHistory.value = false),
+          const SizedBox(width: 6),
+          _TabLabel('История', active: ctrl.showHistory.value, onTap: () => ctrl.showHistory.value = true),
+          const Spacer(),
+          if (!ctrl.showHistory.value)
+            const Padding(
+              padding: EdgeInsets.only(bottom: 12),
+              child: Text('Опишите проблему — техник ответит здесь', style: TextStyle(fontSize: 12, color: Color(0xFF5C685A))),
+            ),
+        ])),
       ),
-      _CurrentTicketStrip(ctrl: ctrl),
+      Expanded(child: Obx(() => ctrl.showHistory.value ? const HistoryView() : _chat(ctrl))),
+    ]);
+  }
+
+  Widget _chat(AgentController ctrl) {
+    return Column(children: [
+      _QuestionStrip(ctrl: ctrl),
       Expanded(
         child: Obx(() {
           final msgs = ctrl.messages.toList();
+          // Quick replies only under the newest assistant question, and only until the client answered.
+          final lastAssistant = msgs.lastIndexWhere((m) => m.assistant);
+          final answered = lastAssistant >= 0 && msgs.skip(lastAssistant + 1).any((m) => !m.isOutgoing);
           _scrollDown();
           return ListView.builder(
             controller: _scrollCtrl,
@@ -120,6 +140,10 @@ class _ChatPageState extends State<ChatPage> {
                 case ChatKind.rate:
                   return RateCard(ticket: m.ticket!);
                 case ChatKind.text:
+                  if (m.assistant) {
+                    return AssistantBubble(msg: m,
+                        onOption: i == lastAssistant && !answered ? (o) => _reply(ctrl, o) : null);
+                  }
                   return _MessageBubble(msg: m);
               }
             },
@@ -176,26 +200,45 @@ class _ChatPageState extends State<ChatPage> {
 
 const kCurrentTicketStripBg = Color(0xFFF3FBE3);
 
-/// «Пишете в заявку #N · Новая заявка» (variant A): which ticket the next message joins.
-class _CurrentTicketStrip extends StatelessWidget {
-  final AgentController ctrl;
-  const _CurrentTicketStrip({required this.ctrl});
+class _TabLabel extends StatelessWidget {
+  final String label;
+  final bool active;
+  final VoidCallback onTap;
+  const _TabLabel(this.label, {required this.active, required this.onTap});
+  @override
+  Widget build(BuildContext context) => InkWell(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(10, 6, 10, 10),
+          decoration: BoxDecoration(
+              border: Border(bottom: BorderSide(color: active ? YpColors.green : Colors.transparent, width: 2.5))),
+          child: Text(label,
+              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: active ? YpColors.green : YpColors.muted)),
+        ),
+      );
+}
 
-  Future<void> _confirm(BuildContext context, CurrentTicket t) async {
+/// What happens with the client's question, in plain words (task 43; replaces «Пишете в заявку #N»).
+/// «Другой вопрос» — the client has a new, unrelated problem while this one is still open.
+class _QuestionStrip extends StatelessWidget {
+  final AgentController ctrl;
+  const _QuestionStrip({required this.ctrl});
+
+  Future<void> _confirm(BuildContext context) async {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Начать новую заявку?', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-        content: Text(
-            'Заявка #${t.id} останется у техника, его ответы по ней придут сюда же. '
-            'Следующее сообщение начнёт новую заявку — пишите так, если у вас другая проблема.',
-            style: const TextStyle(fontSize: 13, color: Color(0xFF44503F))),
+        title: const Text('У вас другой вопрос?', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+        content: const Text(
+            'Чат очистится для нового вопроса. Прежний остаётся у техника, его ответы придут сюда же, '
+            'а переписка — во вкладке «История».',
+            style: TextStyle(fontSize: 13, color: Color(0xFF44503F))),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
           ElevatedButton(
             onPressed: () => Navigator.pop(ctx, true),
             style: ElevatedButton.styleFrom(backgroundColor: YpColors.lime, foregroundColor: YpColors.onLime),
-            child: const Text('Новая заявка'),
+            child: const Text('Новый вопрос'),
           ),
         ],
       ),
@@ -206,40 +249,100 @@ class _CurrentTicketStrip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Obx(() {
-      final t = ctrl.currentTicket.value;
-      if (t == null) return const SizedBox.shrink();
-      final busy = ctrl.startingNewTicket.value;
+      final t = ctrl.chatTicket.value;
+      final text = t != null ? questionStatus(t) : (ctrl.chatDraft.value ? 'Передаём ваш вопрос в IT-отдел…' : '');
+      if (text.isEmpty) return const SizedBox.shrink();
+      final canSplit = t != null && t.status < 5 && !ctrl.startingNewTicket.value;
       return Container(
         padding: const EdgeInsets.fromLTRB(22, 6, 12, 6),
         decoration: const BoxDecoration(
             color: kCurrentTicketStripBg, border: Border(bottom: BorderSide(color: Color(0xFFB9DD7A)))),
         child: Row(children: [
-          const Icon(Icons.assignment_outlined, size: 16, color: YpColors.onLime),
+          const Icon(Icons.support_agent, size: 16, color: YpColors.onLime),
           const SizedBox(width: 8),
           Expanded(
-            child: Text(
-              'Пишете в заявку #${t.id}${t.title.isEmpty ? '' : ' · «${t.title}»'}',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 13, color: YpColors.onLime, fontWeight: FontWeight.w600),
+            child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 13, color: YpColors.onLime, fontWeight: FontWeight.w600)),
+          ),
+          if (t != null && t.status < 5)
+            TextButton(
+              onPressed: canSplit ? () => _confirm(context) : null,
+              style: TextButton.styleFrom(foregroundColor: YpColors.green),
+              child: const Text('Другой вопрос', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
             ),
-          ),
-          const SizedBox(width: 8),
-          TextButton.icon(
-            onPressed: busy ? null : () => _confirm(context, t),
-            icon: const Icon(Icons.add, size: 16),
-            label: const Text('Новая заявка', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-            style: TextButton.styleFrom(foregroundColor: YpColors.green),
-          ),
         ]),
       );
     });
   }
 }
 
+/// Colours of an assistant question: pale blue, apart from the technician's green.
+const kAssistantBg = Color(0xFFEEF4FF);
+const kAssistantBorder = Color(0xFFC7D7F5);
+const kAssistantText = Color(0xFF1E3A6E);
+
+/// A question of the intake assistant (later an AI) with quick replies; [onOption] null — already answered.
+class AssistantBubble extends StatelessWidget {
+  final ChatMessage msg;
+  final void Function(String option)? onOption;
+  const AssistantBubble({super.key, required this.msg, this.onOption});
+  @override
+  Widget build(BuildContext context) {
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 10),
+        constraints: const BoxConstraints(maxWidth: 440),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+          color: kAssistantBg,
+          border: Border.all(color: kAssistantBorder),
+          borderRadius: const BorderRadius.only(topLeft: Radius.circular(12), topRight: Radius.circular(12),
+              bottomRight: Radius.circular(12)),
+        ),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('Помощник', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: kAssistantText)),
+          const SizedBox(height: 3),
+          Text(msg.content, style: const TextStyle(fontSize: 13, color: Color(0xFF1B2B1F), height: 1.45)),
+          if (msg.options.isNotEmpty && onOption != null) ...[
+            const SizedBox(height: 8),
+            Wrap(spacing: 6, runSpacing: 6, children: [
+              for (final o in msg.options)
+                OutlinedButton(
+                  onPressed: () => onOption!(o),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: YpColors.green,
+                    backgroundColor: Colors.white,
+                    side: const BorderSide(color: YpColors.green),
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    minimumSize: const Size(0, 32),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                  ),
+                  child: Text(o, style: const TextStyle(fontSize: 12.5)),
+                ),
+            ]),
+          ],
+          if (msg.time.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(msg.time, style: const TextStyle(fontSize: 11, color: YpColors.muted)),
+          ],
+        ]),
+      ),
+    );
+  }
+}
+
 class _MessageBubble extends StatelessWidget {
   final ChatMessage msg;
   const _MessageBubble({required this.msg});
+  @override
+  Widget build(BuildContext context) => MessageBubble(msg: msg);
+}
+
+/// A client or technician message; also used in «История».
+class MessageBubble extends StatelessWidget {
+  final ChatMessage msg;
+  const MessageBubble({super.key, required this.msg});
   @override
   Widget build(BuildContext context) {
     final isIn = msg.isOutgoing; // incoming TO agent = from technician
@@ -258,13 +361,23 @@ class _MessageBubble extends StatelessWidget {
           ),
         ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          if (msg.context.isNotEmpty) ...[
+            Text(msg.context, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: YpColors.muted)),
+            const SizedBox(height: 3),
+          ],
+          if (msg.screenshot && msg.image == null) ...[
+            Icon(Icons.image_outlined, size: 18, color: isIn ? YpColors.muted : Colors.white70),
+            const SizedBox(height: 2),
+          ],
           if (msg.image != null) ...[
             ClipRRect(borderRadius: BorderRadius.circular(6), child: Image.memory(msg.image!, width: 220, fit: BoxFit.cover)),
             const SizedBox(height: 6),
           ],
           Text(msg.content, style: TextStyle(fontSize: 13, color: isIn ? const Color(0xFF1B2B1F) : Colors.white, height: 1.45)),
-          const SizedBox(height: 4),
-          Text(msg.time, style: TextStyle(fontSize: 11, color: isIn ? YpColors.muted : Colors.white70)),
+          if (msg.time.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(msg.time, style: TextStyle(fontSize: 11, color: isIn ? YpColors.muted : Colors.white70)),
+          ],
         ]),
       ),
     );
@@ -283,6 +396,14 @@ class _Note extends StatelessWidget {
   final ChatMessage msg;
   const _Note({required this.msg});
   @override
+  Widget build(BuildContext context) => NoteChip(msg: msg);
+}
+
+/// A centred status line; also used in «История».
+class NoteChip extends StatelessWidget {
+  final ChatMessage msg;
+  const NoteChip({super.key, required this.msg});
+  @override
   Widget build(BuildContext context) {
     final (bg, border, fg) = notePalette(msg.tone);
     return Center(
@@ -297,14 +418,19 @@ class _Note extends StatelessWidget {
   }
 }
 
-class _SolveCard extends StatefulWidget {
-  final AgentTicket ticket;
-  const _SolveCard({required this.ticket});
-  @override
-  State<_SolveCard> createState() => _SolveCardState();
+class _SolveCard extends SolveCard {
+  const _SolveCard({required super.ticket});
 }
 
-class _SolveCardState extends State<_SolveCard> {
+/// «Проблема решена?» — in the chat and in «История».
+class SolveCard extends StatefulWidget {
+  final AgentTicket ticket;
+  const SolveCard({super.key, required this.ticket});
+  @override
+  State<SolveCard> createState() => _SolveCardState();
+}
+
+class _SolveCardState extends State<SolveCard> {
   bool _busy = false;
 
   Future<void> _answer(bool accepted) async {
@@ -327,7 +453,7 @@ class _SolveCardState extends State<_SolveCard> {
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         const Text('Проблема решена?', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700)),
         const SizedBox(height: 3),
-        Text('${t.technician.isEmpty ? 'Техник' : t.technician} закрыл заявку «${t.title}». Подтвердите или напишите, что осталось.',
+        Text('${t.technician.isEmpty ? 'Техник' : t.technician} · «${t.title}». Подтвердите, что всё работает, или ответьте «Нет».',
             style: const TextStyle(fontSize: 12.5, color: Color(0xFF44503F))),
         const SizedBox(height: 12),
         Row(children: [
@@ -350,7 +476,7 @@ class _SolveCardState extends State<_SolveCard> {
 
 const _rateLabels = ['', 'Плохо', 'Так себе', 'Нормально', 'Хорошо', 'Отлично'];
 
-/// 1–5 stars and an optional comment; used in the chat and from «Мои заявки».
+/// 1–5 stars and an optional comment; used in the chat and in «История».
 class RateCard extends StatefulWidget {
   final AgentTicket ticket;
   final VoidCallback? onDone;
@@ -392,7 +518,7 @@ class _RateCardState extends State<RateCard> {
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         const Text('Оцените, пожалуйста, работу', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700)),
         const SizedBox(height: 3),
-        Text('Заявка #${t.id}${t.technician.isEmpty ? '' : ' · ${t.technician}'}',
+        Text('«${t.title}»${t.technician.isEmpty ? '' : ' · ${t.technician}'}',
             style: const TextStyle(fontSize: 12.5, color: Color(0xFF44503F))),
         const SizedBox(height: 10),
         Row(children: [
