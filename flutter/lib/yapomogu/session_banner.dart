@@ -11,6 +11,7 @@ import 'accept_request.dart';
 import 'agent_bindings.dart';
 import 'bridge_client.dart';
 import 'cm_window.dart';
+import 'requester.dart';
 
 // [agent] "Техник подключён" banner. It replaces the stock connection-manager window
 // (the --cm process, which alone knows the session) while a technician is connected
@@ -39,14 +40,13 @@ class _YpSessionBannerState extends State<YpSessionBanner> {
   final _bridge = BridgeClient(baseUrl: AgentBindings.bridgeUrl);
   late final DateTime _since;
   Timer? _tick;
-  String _name = '';
+  Requester _who = Requester.checking;
   bool _ending = false;
 
   @override
   void initState() {
     super.initState();
     _since = _startedAt.putIfAbsent(widget.client.id, DateTime.now);
-    _name = widget.client.name;
     _tick = Timer.periodic(const Duration(seconds: 1), (_) {
       ypHoldWindow(kYpBannerSize, Alignment.topCenter); // the stock code may hide or resize it after us
       setState(() {});
@@ -56,10 +56,8 @@ class _YpSessionBannerState extends State<YpSessionBanner> {
   }
 
   Future<void> _lookupName() async {
-    try {
-      final name = await _bridge.technicianName(await bind.mainGetMyId(), widget.client.peerId);
-      if (name != null && mounted) setState(() => _name = name);
-    } catch (_) {}
+    final who = await _bridge.lookupStaff(await bind.mainGetMyId(), widget.client.peerId);
+    if (mounted) setState(() => _who = who);
   }
 
   @override
@@ -90,6 +88,8 @@ class _YpSessionBannerState extends State<YpSessionBanner> {
 
   @override
   Widget build(BuildContext context) {
+    // Task 41: only an ID from «Сотрудники» is named «техник»; the name RustDesk sends is not trusted.
+    final (lead, bold, tail) = sessionLine(_who, widget.client.peerId, byPassword: _byPassword);
     return Material(
       // Green: the client accepted. Navy with a lock: unattended access, nobody was asked.
       color: _byPassword ? _kPasswordSession : YpColors.green,
@@ -104,9 +104,9 @@ class _YpSessionBannerState extends State<YpSessionBanner> {
             Expanded(
               child: Text.rich(
                 TextSpan(children: [
-                  const TextSpan(text: 'Техник '),
-                  TextSpan(text: _name.isEmpty ? 'IT-отдела' : _name, style: const TextStyle(fontWeight: FontWeight.w700)),
-                  TextSpan(text: _byPassword ? ' подключился по паролю' : ' подключён к вашему компьютеру'),
+                  TextSpan(text: lead),
+                  TextSpan(text: bold, style: const TextStyle(fontWeight: FontWeight.w700)),
+                  TextSpan(text: tail),
                 ]),
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(color: Colors.white, fontSize: 13),

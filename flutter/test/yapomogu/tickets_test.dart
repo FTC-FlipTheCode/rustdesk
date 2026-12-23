@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_hbb/yapomogu/bridge_client.dart';
+import 'package:flutter_hbb/yapomogu/requester.dart';
 import 'package:flutter_hbb/yapomogu/sse_client.dart';
 import 'package:flutter_hbb/yapomogu/agent_controller.dart';
 
@@ -41,9 +42,9 @@ void main() {
       expect((await client.checkUpdate('p1', 40))!.build, 41);
     });
 
-    test('technicianName is null for an unknown technician', () async {
+    test('lookupStaff: a 404 without the bridge\'s answer is not a verified stranger (requester_test.dart)', () async {
       final client = BridgeClient(baseUrl: 'http://test', httpClient: MockClient((_) async => http.Response('{}', 404)));
-      expect(await client.technicianName('p1', '900111'), isNull);
+      expect((await client.lookupStaff('p1', '900111')).kind, RequesterKind.unverified);
     });
   });
 

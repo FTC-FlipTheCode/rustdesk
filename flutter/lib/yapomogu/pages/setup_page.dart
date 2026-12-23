@@ -240,10 +240,8 @@ class _SetupPageState extends State<SetupPage> {
     const SizedBox(height: 8),
     const Center(child: Text('Техник проверит ваши данные и активирует устройство.', textAlign: TextAlign.center, style: TextStyle(fontSize: 13, color: Color(0xFF5C685A)))),
     const SizedBox(height: 20),
-    _ghostBtn('Написать в IT прямо сейчас', () {
-      // Open chat even before confirmed — sends via Chatwoot pending flow
-      ctrl.step.value = SetupStep.confirmed; // temporary to show chat
-    }),
+    // Task 41: the real chat while waiting (events stream on, status still polled), not a fake «confirmed».
+    _ghostBtn('Написать в IT прямо сейчас', ctrl.openWaitingChat),
   ];
 
   Widget _label(String text) => Padding(

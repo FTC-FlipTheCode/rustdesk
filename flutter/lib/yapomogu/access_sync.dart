@@ -19,7 +19,12 @@ class AccessSync {
   /// Passes a one-time enrolment token to the RustDesk service (remote jobs, ADR 0016). Only this window
   /// holds the agent secret, so only it can get one: a RustDesk ID alone must not enrol a service.
   final Future<void> Function(String token)? handOverServiceToken;
-  AccessSync({required this.bridge, required this.getPeerId, required this.apply, this.handOverServiceToken});
+
+  /// Run once at start, before the bridge answers: no one-time password lets a technician in without
+  /// «Принять» (task 41); unattended access ('password' mode) is left as it is.
+  final Future<void> Function()? enforceClick;
+  AccessSync({required this.bridge, required this.getPeerId, required this.apply, this.handOverServiceToken,
+      this.enforceClick});
 
   static const _firstCheck = Duration(minutes: 1);
   static const _interval = Duration(hours: 1);
@@ -27,6 +32,7 @@ class AccessSync {
   bool _busy = false;
 
   void start() {
+    enforceClick?.call().catchError((_) {});
     Timer(_firstCheck, sync);
     _timer = Timer.periodic(_interval, (_) => sync());
   }

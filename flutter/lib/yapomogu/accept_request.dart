@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:window_manager/window_manager.dart';
 import 'theme.dart';
 import 'package:provider/provider.dart';
 
@@ -9,13 +11,17 @@ import 'package:flutter_hbb/models/server_model.dart';
 import 'agent_bindings.dart';
 import 'bridge_client.dart';
 import 'cm_window.dart';
+import 'requester.dart';
+
+export 'requester.dart' show kYpAcceptSeconds;
 
 // [agent] «Специалист просит подключиться»: our own request window instead of the stock connection
 // manager. It answers the stock login request (Принять / Отклонить) and declines by itself after
 // kYpAcceptSeconds. Connections that never asked (a password connection) are remembered by the banner.
+// Task 41: only an ID from «Сотрудники» is shown as our specialist (requester.dart); the window stays on
+// top and rings so a client away from the screen notices it.
 
-const kYpAcceptSize = Size(440, 340);
-const kYpAcceptSeconds = 30;
+const kYpAcceptSize = Size(440, 360);
 
 /// Connection ids this window asked about; the banner treats every other session as «по паролю».
 final Set<int> ypAskedConnections = {};
@@ -41,38 +47,49 @@ class YpAcceptRequest extends StatefulWidget {
   State<YpAcceptRequest> createState() => _YpAcceptRequestState();
 }
 
+/// Open request windows: the shared window leaves «always on top» only when the last one closes.
+int _onTop = 0;
+
 class _YpAcceptRequestState extends State<YpAcceptRequest> {
   final _bridge = BridgeClient(baseUrl: AgentBindings.bridgeUrl);
   Timer? _tick;
   int _left = kYpAcceptSeconds;
-  String _name = '';
+  Requester _who = Requester.checking;
   bool _answered = false;
 
   @override
   void initState() {
     super.initState();
     ypAskedConnections.add(widget.client.id);
-    _name = widget.client.name;
     ypHoldWindow(kYpAcceptSize, Alignment.center, focus: true);
+    if (_onTop++ == 0) windowManager.setAlwaysOnTop(true).catchError((_) {});
+    _ring();
     _tick = Timer.periodic(const Duration(seconds: 1), (_) {
       if (!mounted) return;
       ypHoldWindow(kYpAcceptSize, Alignment.center);
       setState(() => _left--);
       if (_left <= 0) _answer(false);
+      if (!_answered && _left > 0 && (kYpAcceptSeconds - _left) % kYpAcceptRingEvery == 0) _ring();
     });
-    _lookupName();
+    _lookup();
   }
 
-  Future<void> _lookupName() async {
+  void _ring() => SystemSound.play(SystemSoundType.alert).catchError((_) {});
+
+  Future<void> _lookup() async {
+    Requester who;
     try {
-      final name = await _bridge.technicianName(await bind.mainGetMyId(), widget.client.peerId);
-      if (name != null && mounted) setState(() => _name = name);
-    } catch (_) {}
+      who = await _bridge.lookupStaff(await bind.mainGetMyId(), widget.client.peerId);
+    } catch (_) {
+      who = Requester.unverified;
+    }
+    if (mounted) setState(() => _who = who);
   }
 
   @override
   void dispose() {
     _tick?.cancel();
+    if (--_onTop == 0) windowManager.setAlwaysOnTop(false).catchError((_) {});
     super.dispose();
   }
 
@@ -84,7 +101,9 @@ class _YpAcceptRequestState extends State<YpAcceptRequest> {
 
   @override
   Widget build(BuildContext context) {
-    final who = _name.isEmpty ? 'Специалист' : _name;
+    final t = requestText(_who, widget.client.peerId);
+    final staff = _who.kind == RequesterKind.staff;
+    const warnColor = Color(0xFFB91C1C);
     return Material(
       color: Colors.white,
       child: Column(children: [
@@ -102,20 +121,26 @@ class _YpAcceptRequestState extends State<YpAcceptRequest> {
               Row(children: [
                 CircleAvatar(
                   radius: 22,
-                  backgroundColor: const Color(0xFFE9F7C8),
-                  child: Text(ypInitials(who),
-                      style: const TextStyle(color: Color(0xFF0E5F2A), fontWeight: FontWeight.w700, fontSize: 16)),
+                  backgroundColor: staff ? const Color(0xFFE9F7C8) : const Color(0xFFFDECEC),
+                  child: staff
+                      ? Text(ypInitials(_who.name),
+                          style: const TextStyle(color: Color(0xFF0E5F2A), fontWeight: FontWeight.w700, fontSize: 16))
+                      : Icon(t.warn ? Icons.warning_amber_rounded : Icons.help_outline,
+                          color: t.warn ? warnColor : const Color(0xFF5C685A)),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text('$who просит подключиться',
+                    Text(t.title,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: Color(0xFF1B2B1F))),
                     const SizedBox(height: 2),
-                    const Text('Специалист техподдержки «Я ПОМОГУ!»',
-                        style: TextStyle(fontSize: 13, color: Color(0xFF44503F))),
+                    Text(t.subtitle,
+                        style: TextStyle(
+                            fontSize: 13,
+                            color: t.warn ? warnColor : const Color(0xFF44503F),
+                            fontWeight: t.warn ? FontWeight.w600 : FontWeight.normal)),
                   ]),
                 ),
               ]),
@@ -125,7 +150,7 @@ class _YpAcceptRequestState extends State<YpAcceptRequest> {
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                 decoration: BoxDecoration(color: const Color(0xFFF3FBE3), borderRadius: BorderRadius.circular(8)),
                 child: const Text(
-                    'Он сможет видеть экран и управлять мышью и клавиатурой.\nЗакончить сеанс можно в любой момент.',
+                    'После «Принять» он увидит экран и сможет управлять мышью и клавиатурой.\nЗакончить сеанс можно в любой момент.',
                     style: TextStyle(fontSize: 13, color: Color(0xFF44503F), height: 1.4)),
               ),
               const Spacer(),
@@ -133,9 +158,12 @@ class _YpAcceptRequestState extends State<YpAcceptRequest> {
                 Expanded(
                   child: ElevatedButton(
                     onPressed: _answered ? null : () => _answer(true),
+                    // Not (yet) known as our staff: «Принять» is not the obvious choice.
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: YpColors.lime,
-                      foregroundColor: YpColors.onLime,
+                      backgroundColor: staff ? YpColors.lime : Colors.white,
+                      foregroundColor: staff ? YpColors.onLime : const Color(0xFF1B2B1F),
+                      elevation: staff ? null : 0,
+                      side: staff ? null : const BorderSide(color: Color(0xFFCCD8B8)),
                       minimumSize: const Size.fromHeight(46),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                     ),

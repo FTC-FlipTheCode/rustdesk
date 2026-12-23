@@ -5,7 +5,8 @@ class AccessPlan {
   /// The permanent password to set, or null to clear it.
   final String? permanentPassword;
 
-  /// RustDesk `approve-mode`: 'password' = no click needed, '' = RustDesk default (click or password).
+  /// RustDesk `approve-mode`: 'password' = no click needed, 'click' = only «Принять» lets a technician in,
+  /// '' = RustDesk default (click or the one-time password) — never used by the agent (task 41).
   final String approveMode;
 
   /// RustDesk `verification-method`: 'use-permanent-password' or '' (temporary or permanent).
@@ -25,11 +26,22 @@ class AccessPlan {
 }
 
 /// Switched on and a password delivered: technicians connect with it and the client is not asked.
-/// Anything else: back to the stock behaviour, where the client sees the request and presses «Принять».
+/// Anything else: the client sees the request and presses «Принять»; no password opens the PC (task 41:
+/// the stock '' mode let the one-time password in without a click).
 AccessPlan planFor({required bool unattended, String? password}) {
   if (unattended && password != null && password.isNotEmpty) {
     return AccessPlan(
         permanentPassword: password, approveMode: 'password', verificationMethod: 'use-permanent-password');
   }
-  return const AccessPlan(approveMode: '', verificationMethod: '');
+  return const AccessPlan(approveMode: 'click', verificationMethod: '');
 }
+
+/// At start, before the bridge answers: the stock mode becomes 'click'; 'password' (unattended access the
+/// bridge switched on) and 'click' stay. Null — nothing to change.
+String? approveModeFix(String current) => current.isEmpty ? 'click' : null;
+
+/// The hint next to the ID on the home screen (task 41): it must match the RustDesk approve-mode.
+String connectHint(String approveMode) => approveMode == 'password'
+    ? 'Продиктуйте ID технику. Техники «Я ПОМОГУ!» подключаются к этому компьютеру без подтверждения — '
+        'во время сеанса сверху будет плашка.'
+    : 'Продиктуйте ID технику: он подключится, только когда вы нажмёте «Принять».';

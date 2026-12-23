@@ -22,11 +22,18 @@ void main() {
       expect(plan.verificationMethod, 'use-permanent-password');
     });
 
-    test('switched off, or no password yet: the stock behaviour with no permanent password', () {
+    test('switched off, or no password yet: no permanent password, only «Принять» lets a technician in', () {
+      // Task 41: approve-mode '' let anyone with the one-time password in without a click.
       expect(planFor(unattended: false, password: 'pw-123'),
-          const AccessPlan(approveMode: '', verificationMethod: ''));
-      expect(planFor(unattended: true, password: null), const AccessPlan(approveMode: '', verificationMethod: ''));
-      expect(planFor(unattended: true, password: ''), const AccessPlan(approveMode: '', verificationMethod: ''));
+          const AccessPlan(approveMode: 'click', verificationMethod: ''));
+      expect(planFor(unattended: true, password: null), const AccessPlan(approveMode: 'click', verificationMethod: ''));
+      expect(planFor(unattended: true, password: ''), const AccessPlan(approveMode: 'click', verificationMethod: ''));
+    });
+
+    test('at start the stock mode (password or click) becomes click; unattended access is left alone', () {
+      expect(approveModeFix(''), 'click');
+      expect(approveModeFix('click'), isNull);
+      expect(approveModeFix('password'), isNull); // unattended access: permanent password, no click
     });
   });
 
@@ -117,6 +124,18 @@ void main() {
       expect((await SharedPreferences.getInstance()).getString('yp_agent_secret'), isNull);
     });
 
+    test('start enforces click approval at once, before the bridge answers (task 41)', () async {
+      var enforced = 0;
+      final sync = AccessSync(
+          bridge: BridgeClient(baseUrl: 'http://test', httpClient: MockClient((_) async => _json({}))),
+          getPeerId: () async => 'p1',
+          apply: (_) async {},
+          enforceClick: () async => enforced++);
+      sync.start();
+      sync.stop();
+      expect(enforced, 1);
+    });
+
     test('switching the mode off clears the permanent password', () async {
       SharedPreferences.setMockInitialValues({'yp_agent_secret': 's3cret'});
       final plans = <AccessPlan>[];
@@ -127,7 +146,7 @@ void main() {
       await sync.sync();
 
       expect(plans.single.permanentPassword, isNull);
-      expect(plans.single.approveMode, '');
+      expect(plans.single.approveMode, 'click'); // task 41: no one-time password without «Принять»
     });
 
     test('hands the RustDesk service its one-time enrolment token (remote jobs)', () async {

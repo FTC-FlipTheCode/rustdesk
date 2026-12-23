@@ -243,10 +243,10 @@ class _MessageBubble extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isIn = msg.isOutgoing; // incoming TO agent = from technician
-    return Align(
-      alignment: isIn ? Alignment.centerLeft : Alignment.centerRight,
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 10),
+    final bubbleAlign = isIn ? Alignment.centerLeft : Alignment.centerRight;
+    final failed = !isIn && msg.sendState == SendState.failed;
+    final bubble = Container(
+        margin: EdgeInsets.only(bottom: failed ? 2 : 10),
         constraints: const BoxConstraints(maxWidth: 420),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         decoration: BoxDecoration(
@@ -264,11 +264,38 @@ class _MessageBubble extends StatelessWidget {
           ],
           Text(msg.content, style: TextStyle(fontSize: 13, color: isIn ? const Color(0xFF1B2B1F) : Colors.white, height: 1.45)),
           const SizedBox(height: 4),
-          Text(msg.time, style: TextStyle(fontSize: 11, color: isIn ? YpColors.muted : Colors.white70)),
+          Text(_footer, style: TextStyle(fontSize: 11, color: isIn ? YpColors.muted : Colors.white70)),
         ]),
-      ),
+      );
+    if (!failed) return Align(alignment: bubbleAlign, child: bubble);
+    // Task 41: a message that did not go keeps its text and says so, with «Повторить».
+    return Align(
+      alignment: bubbleAlign,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+        Opacity(opacity: .6, child: bubble),
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            const Icon(Icons.error_outline, size: 15, color: Color(0xFFB91C1C)),
+            const SizedBox(width: 4),
+            const Text('Не отправлено', style: TextStyle(fontSize: 12, color: Color(0xFFB91C1C), fontWeight: FontWeight.w600)),
+            const SizedBox(width: 6),
+            TextButton(
+              onPressed: () => Get.find<AgentController>().retryMessage(msg),
+              style: TextButton.styleFrom(
+                  foregroundColor: YpColors.green, padding: const EdgeInsets.symmetric(horizontal: 8), minimumSize: const Size(0, 28)),
+              child: const Text('Повторить', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+            ),
+          ]),
+        ),
+      ]),
     );
   }
+
+  String get _footer => switch (msg.sendState) {
+        SendState.sending => '${msg.time} · отправляется…',
+        _ => msg.time,
+      };
 }
 
 /// Background, border and text of a status note. The text is dark on the pale chip: the owner could

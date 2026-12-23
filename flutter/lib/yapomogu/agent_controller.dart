@@ -17,6 +17,18 @@ enum ChatKind { text, note, solve, rate }
 /// Colour of a status note: info (blue), good (green), muted (grey).
 enum NoteTone { info, good, muted }
 
+/// Delivery of the client's own message (task 41): it is never lost silently.
+enum SendState { sending, sent, failed }
+
+/// What made the agent ask for the client's attention while the chat is not on screen (task 41).
+enum AttentionKind { message, solved }
+
+class ChatAttention {
+  final AttentionKind kind;
+  final String text;
+  const ChatAttention(this.kind, this.text);
+}
+
 class ChatMessage {
   final int? id;
   final String content;
@@ -26,8 +38,13 @@ class ChatMessage {
   final NoteTone tone;
   final AgentTicket? ticket;
   final Uint8List? image;
+  final SendState sendState;
   ChatMessage({this.id, required this.content, required this.isOutgoing, required this.time,
-      this.kind = ChatKind.text, this.tone = NoteTone.info, this.ticket, this.image});
+      this.kind = ChatKind.text, this.tone = NoteTone.info, this.ticket, this.image,
+      this.sendState = SendState.sent});
+
+  ChatMessage withSendState(SendState s) => ChatMessage(id: id, content: content, isOutgoing: isOutgoing,
+      time: time, kind: kind, tone: tone, ticket: ticket, image: image, sendState: s);
 }
 
 // Shown to clients who cannot be identified (e.g. company INN not found).
@@ -65,12 +82,17 @@ class AgentController extends GetxController {
     BannerStore? bannerStore,
     BannerImageCache? bannerImages,
     DateTime Function()? clock,
+    this.onAttention,
   })  : _random = random ?? Random(),
         _bannerStore = bannerStore ?? BannerStore(),
         _clock = clock ?? DateTime.now {
     _bannerImages = bannerImages ??
         BannerImageCache(dir: BannerImageCache.defaultDir, fetch: bridgeClient.bannerImage);
   }
+
+  /// A technician reply or «Проблема решена?» arrived while the chat is not on screen: a Windows
+  /// notification (attention.dart). Null in tests and in the connection-manager window.
+  final void Function(ChatAttention)? onAttention;
 
   final BannerStore _bannerStore;
   late final BannerImageCache _bannerImages;
@@ -131,6 +153,10 @@ class AgentController extends GetxController {
   /// Technician messages that arrived while the chat was not on screen.
   final RxInt unreadChat = 0.obs;
   bool _chatVisible = false;
+  /// «Написать в IT прямо сейчас» on the waiting screen (task 41): the chat is open while the PC waits.
+  final RxBool waitingChatOpen = false.obs;
+  /// The client clicked a notification: the window shows the chat and clears this.
+  final RxBool chatRequested = false.obs;
   bool _closed = false;
   Timer? _reconnectTimer;
   // A cancelled stream can still be waiting for its HTTP answer; only the latest one may report "open".
@@ -139,6 +165,8 @@ class AgentController extends GetxController {
   Timer? _pollTimer;
   StreamSubscription? _sseSub;
   int _pollInterval = 10; // seconds
+  /// Bumped by stopPolling: a status answer that arrives after it is ignored.
+  int _pollGen = 0;
   int _pollElapsed = 0;
   int _lastMessageId = 0;
 
@@ -175,7 +203,12 @@ class AgentController extends GetxController {
         .contains(step.value)) {
       loadConsent();
     }
-    if (step.value == SetupStep.waiting || step.value == SetupStep.newCompanyPending) startPolling();
+    if (step.value == SetupStep.waiting || step.value == SetupStep.newCompanyPending ||
+        step.value == SetupStep.rejected) {
+      startPolling();
+    }
+    // A waiting PC with a known company may already have written to the IT department: listen for replies.
+    if (step.value == SetupStep.waiting) connectSse();
     if (step.value == SetupStep.confirmed) {
       connectSse();
       loadTickets();
@@ -366,9 +399,15 @@ class AgentController extends GetxController {
       if (result.status == 'needs_clarification') {
         clarificationHint.value = result.hint ?? '';
         step.value = SetupStep.needsClarification;
+      } else if (result.status == 'rejected') {
+        // Task 41: the bridge takes a rejected PC back to the queue only some minutes after the rejection.
+        step.value = SetupStep.rejected;
+        error.value = 'Подключение отклонено совсем недавно. Попробуйте ещё раз через 10 минут или позвоните нам.';
+        startPolling();
       } else {
         step.value = SetupStep.waiting;
         startPolling();
+        connectSse();
         startSysinfoReports();
       }
       await persistState();
@@ -400,14 +439,15 @@ class AgentController extends GetxController {
     if (_consentMissing()) return;
     isLoading.value = true;
     try {
-      await bridgeClient.requestNewCompany(
+      final status = await bridgeClient.requestNewCompany(
         peerId: await _ensurePeerId(),
         inn: newCompanyInn.value,
         name: name.trim(),
         phone: phone,
         consentVersion: _consentVersionToSend,
       );
-      step.value = SetupStep.newCompanyPending;
+      // A connection request the technicians rejected stays rejected: back to that screen (task 41).
+      step.value = status == 'rejected' ? SetupStep.rejected : SetupStep.newCompanyPending;
       await persistState();
       startPolling();
     } on BridgeException catch (e) {
@@ -490,6 +530,11 @@ class AgentController extends GetxController {
     } catch (_) {}
   }
 
+  /// A rejected PC still asks now and then: the technician may have made a mistake (task 41).
+  static const rejectedPollInterval = Duration(minutes: 10);
+
+  bool get isPolling => _pollTimer?.isActive ?? false;
+
   void startPolling() {
     _pollTimer?.cancel();
     _pollElapsed = 0;
@@ -497,12 +542,21 @@ class AgentController extends GetxController {
     _poll();
   }
 
+  /// One status check now (the timer goes on from it).
+  Future<void> pollNow() => _poll();
+
   void stopPolling() {
+    _pollGen++;
     _pollTimer?.cancel();
     _pollTimer = null;
   }
 
   void _scheduleNextPoll() {
+    _pollTimer?.cancel();
+    if (step.value == SetupStep.rejected) {
+      _pollTimer = Timer(rejectedPollInterval, _poll);
+      return;
+    }
     _pollElapsed += _pollInterval;
     if (_pollElapsed >= 600) {
       _pollInterval = 60;
@@ -513,32 +567,54 @@ class AgentController extends GetxController {
   }
 
   Future<void> _poll() async {
-    if (step.value != SetupStep.waiting && step.value != SetupStep.newCompanyPending) return;
+    _pollTimer?.cancel();
+    _pollGen++; // only the latest status request may act
+    if (step.value != SetupStep.waiting && step.value != SetupStep.newCompanyPending &&
+        step.value != SetupStep.rejected) {
+      return;
+    }
+    final gen = _pollGen;
     try {
       final status = await bridgeClient.deviceStatus(await _ensurePeerId());
+      // «Попробовать снова», a reset or another poll got in meanwhile: this answer is stale.
+      if (gen != _pollGen) return;
       if (status.status == 'confirmed') {
         step.value = SetupStep.confirmed;
+        waitingChatOpen.value = false;
         stopPolling();
         connectSse();
         loadTickets();
+        if (!_reporting) startSysinfoReports();
         await applyStatus(status);
       } else if (status.status == 'rejected') {
-        step.value = SetupStep.rejected;
-        stopPolling();
+        if (step.value != SetupStep.rejected) {
+          step.value = SetupStep.rejected;
+          waitingChatOpen.value = false;
+          _closeSse();
+          await persistState();
+        }
+        if (gen == _pollGen) _scheduleNextPoll();
+      } else if (step.value == SetupStep.rejected && status.status == 'pending') {
+        // Sent back to the queue (re-registered, or the technician changed their mind).
+        step.value = SetupStep.waiting;
         await persistState();
+        connectSse();
+        if (!_reporting) startSysinfoReports();
+        startPolling();
       } else {
         _checkConsent(status);
         await _followPending(status.status);
-        _scheduleNextPoll();
+        if (gen == _pollGen) _scheduleNextPoll();
       }
     } on BridgeException catch (e) {
+      if (gen != _pollGen) return;
       if (isRegistrationForgotten(e)) {
         await forgetRegistration();
       } else {
         _scheduleNextPoll();
       }
     } catch (_) {
-      _scheduleNextPoll();
+      if (gen == _pollGen) _scheduleNextPoll();
     }
   }
 
@@ -584,18 +660,15 @@ class AgentController extends GetxController {
   /// Forget the employee, company and agent key and start over from the INN screen.
   Future<void> forgetRegistration() async {
     if (step.value != SetupStep.confirmed && step.value != SetupStep.waiting &&
-        step.value != SetupStep.newCompanyPending) {
+        step.value != SetupStep.newCompanyPending && step.value != SetupStep.rejected) {
       return; // already registering: nothing to forget
     }
     stopPolling();
-    _sseGen++;
-    _reconnectTimer?.cancel();
-    _sseSub?.cancel();
-    _sseSub = null;
+    _closeSse();
+    waitingChatOpen.value = false;
     _reporting = false;
     _sysinfoTimer?.cancel();
     _healthTimer?.cancel();
-    online.value = false;
     messages.clear();
     tickets.clear();
     currentTicket.value = null;
@@ -612,6 +685,42 @@ class AgentController extends GetxController {
     }
     step.value = SetupStep.inn;
     loadConsent();
+  }
+
+  /// «Попробовать снова» on the rejected screen: register again from the INN; the technicians see the
+  /// PC in «Ожидают подтверждения» once more.
+  Future<void> retryAfterRejection() async {
+    if (step.value != SetupStep.rejected) return;
+    stopPolling();
+    error.value = '';
+    step.value = SetupStep.inn;
+    await persistState();
+    loadConsent();
+  }
+
+  // ── The chat while the PC waits for confirmation (task 41) ─────────────────
+
+  /// The bridge files tickets for a waiting PC whose company is known; replies come over the stream.
+  void openWaitingChat() {
+    if (step.value != SetupStep.waiting) return;
+    waitingChatOpen.value = true;
+    if (_sseSub == null) connectSse();
+  }
+
+  void closeWaitingChat() => waitingChatOpen.value = false;
+
+  /// The client clicked a technician-reply notification.
+  void requestOpenChat() {
+    if (step.value == SetupStep.confirmed) chatRequested.value = true;
+    if (step.value == SetupStep.waiting) openWaitingChat();
+  }
+
+  void _closeSse() {
+    _sseGen++;
+    _reconnectTimer?.cancel();
+    _sseSub?.cancel();
+    _sseSub = null;
+    online.value = false;
   }
 
   /// The window came to the front: re-read the status at most once an hour (a new consent text is
@@ -688,7 +797,7 @@ class AgentController extends GetxController {
     _reconnectTimer?.cancel();
     if (_closed) return;
     _reconnectTimer = Timer(nextReconnectDelay(), () {
-      if (!_closed && step.value == SetupStep.confirmed) connectSse();
+      if (!_closed && (step.value == SetupStep.confirmed || step.value == SetupStep.waiting)) connectSse();
     });
   }
 
@@ -739,7 +848,10 @@ class AgentController extends GetxController {
     } else {
       messages.insert(newer, msg);
     }
-    if (!_chatVisible) unreadChat.value++;
+    if (!_chatVisible) {
+      unreadChat.value++;
+      onAttention?.call(ChatAttention(AttentionKind.message, content));
+    }
     if (id != null) {
       _lastMessageId = id > _lastMessageId ? id : _lastMessageId;
       bridgeClient.ackMessage(peerId.value, id).catchError((_) {});
@@ -778,6 +890,9 @@ class AgentController extends GetxController {
         _note('Заявка #${t.id} отмечена как решённая', NoteTone.good);
         _removeCards(t.id);
         messages.add(ChatMessage(content: '', isOutgoing: true, time: _nowTime(), kind: ChatKind.solve, ticket: t));
+        if (!_chatVisible) {
+          onAttention?.call(ChatAttention(AttentionKind.solved, 'Заявка #${t.id} «${t.title}» решена? Подтвердите в чате.'));
+        }
         break;
       case 6:
         _note('Заявка #${t.id} закрыта', NoteTone.muted);
@@ -852,11 +967,33 @@ class AgentController extends GetxController {
     return true;
   }
 
-  Future<void> sendMessage(String content) async {
-    if (content.trim().isEmpty) return;
-    final msg = ChatMessage(content: content.trim(), isOutgoing: false, time: _nowTime());
+  /// The bubble shows «отправляется…», then nothing (sent) or «Не отправлено · Повторить» (task 41).
+  Future<bool> sendMessage(String content) async {
+    if (content.trim().isEmpty) return false;
+    final msg = ChatMessage(content: content.trim(), isOutgoing: false, time: _nowTime(), sendState: SendState.sending);
     messages.add(msg);
-    await bridgeClient.sendMessage(peerId.value, content.trim());
+    return _deliver(msg);
+  }
+
+  /// «Повторить» on a message that did not go: the same bubble, in its place.
+  Future<bool> retryMessage(ChatMessage failed) async {
+    final i = messages.indexOf(failed);
+    if (i < 0 || failed.sendState != SendState.failed) return false;
+    final msg = failed.withSendState(SendState.sending);
+    messages[i] = msg;
+    return _deliver(msg);
+  }
+
+  Future<bool> _deliver(ChatMessage msg) async {
+    var ok = true;
+    try {
+      await bridgeClient.sendMessage(await _ensurePeerId(), msg.content);
+    } catch (_) {
+      ok = false;
+    }
+    final i = messages.indexOf(msg);
+    if (i >= 0) messages[i] = msg.withSendState(ok ? SendState.sent : SendState.failed);
+    return ok;
   }
 
   String _nowTime() {
@@ -873,6 +1010,7 @@ class AgentController extends GetxController {
     _sysinfoTimer?.cancel();
     _healthTimer?.cancel();
     _sseSub?.cancel();
+    _sseSub = null;
     super.onClose();
   }
 }

@@ -22,6 +22,8 @@ import 'package:get/get.dart';
 import 'package:get/get_rx/src/rx_workers/utils/debouncer.dart';
 import 'package:provider/provider.dart';
 import 'package:uni_links/uni_links.dart';
+import 'yapomogu/agent_bindings.dart'; // [agent]
+import 'yapomogu/attention.dart' show kYpChatUriHost; // [agent]
 import 'package:url_launcher/url_launcher.dart';
 import 'package:uuid/uuid.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
@@ -2420,6 +2422,11 @@ List<String>? urlLinkToCmdArgs(Uri uri) {
   if (uri.authority.isEmpty &&
       uri.path.split('').every((char) => char == '/')) {
     return [];
+  } else if (uri.authority == kYpChatUriHost) {
+    // [agent] A click on a technician-reply notification: show the chat (task 41). Null, not handled:
+    // the running window then comes to the front (onUrlSchemeReceived), a cold start shows it as usual.
+    AgentBindings.openChatFromLink();
+    return null;
   } else if (uri.authority == "connection" && uri.path.startsWith("/new/")) {
     // For compatibility
     command = '--connect';

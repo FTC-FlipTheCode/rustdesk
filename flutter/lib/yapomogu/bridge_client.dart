@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 
 import 'agent_secret.dart';
 import 'poll_config.dart';
+import 'requester.dart';
 
 class CompanyInfo {
   final int entityId;
@@ -353,10 +354,22 @@ class BridgeClient {
   }
 
   /// Staff name for a technician's RustDesk ID, or null when the panel does not know it.
-  Future<String?> technicianName(String peerId, String rustdeskId) async {
-    final resp = await _http.get(Uri.parse('$baseUrl/api/device/$peerId/technician/$rustdeskId'), headers: await _h());
-    if (resp.statusCode != 200) return null;
-    return (jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>)['name'] as String?;
+  /// Whether [rustdeskId] is in the panel's «Сотрудники» (task 41): staff with a name, unknown (404), or
+  /// unverified when the bridge could not say.
+  Future<Requester> lookupStaff(String peerId, String rustdeskId,
+      {Duration timeout = const Duration(seconds: 5)}) async {
+    try {
+      // A slow network must not keep the request window «checking» for its whole minute.
+      final resp = await _http
+          .get(Uri.parse('$baseUrl/api/device/$peerId/technician/$rustdeskId'), headers: await _h())
+          .timeout(timeout);
+      if (resp.statusCode == 404 && _detail(resp) == 'unknown_technician') return Requester.unknown;
+      if (resp.statusCode != 200) return Requester.unverified;
+      final name = (jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>)['name'] as String? ?? '';
+      return Requester(RequesterKind.staff, name);
+    } catch (_) {
+      return Requester.unverified;
+    }
   }
 
   Future<void> sessionEnded(String peerId) async {

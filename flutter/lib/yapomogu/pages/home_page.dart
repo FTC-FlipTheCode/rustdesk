@@ -9,6 +9,8 @@ import 'package:flutter_hbb/yapomogu/pages/tickets_page.dart';
 import '../bridge_client.dart';
 import 'package:flutter_hbb/yapomogu/pages/sysinfo_page.dart';
 import 'banner_view.dart';
+import '../access_policy.dart';
+import '../access_apply.dart' show ypApproveMode;
 
 enum AgentTab { home, chat, tickets, sysinfo }
 
@@ -23,11 +25,21 @@ class _AgentHomePageState extends State<AgentHomePage> with WindowListener {
   // Chat counts as read only while its tab is selected AND the window is in front of the client
   // (not minimised, not hidden to the tray, not behind another app).
   bool _windowActive = true;
+  Worker? _chatAsked;
 
   @override
   void initState() {
     super.initState();
     windowManager.addListener(this);
+    // A click on a technician-reply notification (task 41) opens the chat.
+    final ctrl = Get.find<AgentController>();
+    void openAsked(bool asked) {
+      if (!asked) return;
+      ctrl.chatRequested.value = false;
+      if (mounted) _go(AgentTab.chat);
+    }
+    _chatAsked = ever<bool>(ctrl.chatRequested, openAsked);
+    WidgetsBinding.instance.addPostFrameCallback((_) => openAsked(ctrl.chatRequested.value));
     windowManager.isFocused().then((focused) {
       if (!mounted) return;
       _windowActive = focused;
@@ -38,6 +50,7 @@ class _AgentHomePageState extends State<AgentHomePage> with WindowListener {
   @override
   void dispose() {
     windowManager.removeListener(this);
+    _chatAsked?.dispose();
     Get.find<AgentController>().setChatVisible(false);
     super.dispose();
   }
@@ -248,19 +261,18 @@ class _RemoteCard extends StatefulWidget {
 }
 
 class _RemoteCardState extends State<_RemoteCard> {
-  bool _passVisible = false;
-
   @override
   Widget build(BuildContext context) {
-    // ID and one-time password come from RustDesk itself, so they stay current.
+    // The ID comes from RustDesk itself, so it stays current. No session password (task 41): a technician
+    // gets in only by «Принять», or with the unattended-access password the bridge sets.
     final server = gFFI.serverModel;
     return AnimatedBuilder(
-      animation: Listenable.merge([server.serverId, server.serverPasswd]),
-      builder: (context, _) => _card(server.serverId.text, server.serverPasswd.text),
+      animation: server.serverId,
+      builder: (context, _) => _card(server.serverId.text),
     );
   }
 
-  Widget _card(String serverId, String password) {
+  Widget _card(String serverId) {
     final formattedId = serverId.trim().isNotEmpty ? serverId : _formatId(widget.peerId);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 20),
@@ -274,28 +286,14 @@ class _RemoteCardState extends State<_RemoteCard> {
           const Text('ВАШ ID ДЛЯ ПОДКЛЮЧЕНИЯ', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: YpColors.muted, letterSpacing: .6)),
           const SizedBox(height: 4),
           SelectableText(formattedId, style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w800, color: YpColors.text, letterSpacing: 3, fontFeatures: [FontFeature.tabularFigures()])),
-          const SizedBox(height: 8),
-          Row(children: [
-            const Text('Пароль сессии', style: TextStyle(fontSize: 12, color: Color(0xFF5C685A))),
-            const SizedBox(width: 8),
-            SelectableText(_passVisible ? password : '••••••', style: const TextStyle(fontSize: 13, fontFamily: 'monospace', color: Color(0xFF44503F))),
-            const SizedBox(width: 6),
-            GestureDetector(
-              onTap: () => setState(() => _passVisible = !_passVisible),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                decoration: BoxDecoration(color: const Color(0xFFF3FBE3), borderRadius: BorderRadius.circular(4), border: Border.all(color: const Color(0xFFDEE8CB))),
-                child: Text(_passVisible ? 'Скрыть' : 'Показать', style: const TextStyle(fontSize: 11, color: Color(0xFF44503F))),
-              ),
-            ),
-          ]),
         ])),
         const SizedBox(width: 16),
         Container(width: 1, height: 54, color: const Color(0xFFDEE8CB)),
         const SizedBox(width: 16),
-        const SizedBox(
-          width: 160,
-          child: Text('Продиктуйте ID технику: он подключится, только когда вы нажмёте «Принять».', style: TextStyle(fontSize: 12, color: Color(0xFF5C685A), height: 1.5)),
+        SizedBox(
+          width: 200,
+          child: Obx(() => Text(connectHint(ypApproveMode.value),
+              style: const TextStyle(fontSize: 12, color: Color(0xFF5C685A), height: 1.5))),
         ),
       ]),
     );
