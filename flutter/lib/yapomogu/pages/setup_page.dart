@@ -15,8 +15,12 @@ class _SetupPageState extends State<SetupPage> {
   final _innCtrl = TextEditingController();
   final _phoneCtrl = TextEditingController(text: kRuPhonePrefix);
   final _nameCtrl = TextEditingController();
+  final _branchCtrl = TextEditingController();
   final _phoneFormatter = RuPhoneInputFormatter();
   bool _usePhone = true;
+  /// Task 42: the branch picked from the company's list; [_otherBranch] — «Другой филиал», typed in.
+  int? _branchId;
+  bool _otherBranch = false;
 
   @override
   void initState() {
@@ -24,6 +28,7 @@ class _SetupPageState extends State<SetupPage> {
     // Buttons wait for a complete phone / a name: rebuild as the client types.
     _phoneCtrl.addListener(_changed);
     _nameCtrl.addListener(_changed);
+    _branchCtrl.addListener(_changed);
   }
 
   void _changed() {
@@ -35,11 +40,56 @@ class _SetupPageState extends State<SetupPage> {
     _innCtrl.dispose();
     _phoneCtrl.dispose();
     _nameCtrl.dispose();
+    _branchCtrl.dispose();
     super.dispose();
   }
 
   bool get _phoneOk => isCompleteRuPhone(_phoneCtrl.text);
   bool get _nameOk => _nameCtrl.text.trim().isNotEmpty;
+
+  /// A branch is named: picked from the list, or typed in (no list, or «Другой филиал»).
+  bool _branchOk(AgentController ctrl) {
+    final typed = ctrl.branches.isEmpty || _otherBranch;
+    return typed ? _branchCtrl.text.trim().isNotEmpty : ctrl.branches.any((b) => b.id == _branchId);
+  }
+
+  int? _branchIdToSend(AgentController ctrl) =>
+      !_otherBranch && ctrl.branches.any((b) => b.id == _branchId) ? _branchId : null;
+
+  String? _branchTextToSend(AgentController ctrl) =>
+      ctrl.branches.isEmpty || _otherBranch ? _branchCtrl.text.trim() : null;
+
+  static const _otherValue = -1;
+
+  /// Task 42: where this PC stands — the company's branch, or typed in when it is not in the list.
+  List<Widget> _branchPicker(AgentController ctrl) {
+    final list = ctrl.branches;
+    return [
+      _label('Филиал / офис'),
+      if (list.isNotEmpty)
+        DropdownButtonFormField<int>(
+          value: _otherBranch ? _otherValue : (list.any((b) => b.id == _branchId) ? _branchId : null),
+          isExpanded: true,
+          hint: const Text('Выберите филиал', style: TextStyle(color: Color(0xFF6B7768))),
+          decoration: _decoration(''),
+          items: [
+            for (final b in list) DropdownMenuItem(value: b.id, child: Text(b.name, overflow: TextOverflow.ellipsis)),
+            const DropdownMenuItem(value: _otherValue, child: Text('Другой — ввести адрес')),
+          ],
+          onChanged: ctrl.isLoading.value
+              ? null
+              : (v) => setState(() {
+                    _otherBranch = v == _otherValue;
+                    _branchId = v == _otherValue ? null : v;
+                  }),
+        ),
+      if (list.isEmpty || _otherBranch) ...[
+        if (list.isNotEmpty) const SizedBox(height: 8),
+        _textField(_branchCtrl, 'Например: ул. Ленина, 12', TextInputType.streetAddress),
+      ],
+      const SizedBox(height: 14),
+    ];
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -132,10 +182,11 @@ class _SetupPageState extends State<SetupPage> {
   List<Widget> _contactStep(AgentController ctrl) => [
     Text(ctrl.companyName.value, style: const TextStyle(fontSize: 13, color: Color(0xFF107031), fontWeight: FontWeight.w600)),
     const SizedBox(height: 8),
-    const Text('Кто вы?', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
+    const Text('Где стоит компьютер и кто вы?', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
     const SizedBox(height: 6),
-    const Text('Укажите ваш телефон или ФИО', style: TextStyle(fontSize: 13, color: Color(0xFF5C685A))),
+    const Text('Выберите филиал и укажите телефон или ФИО', style: TextStyle(fontSize: 13, color: Color(0xFF5C685A))),
     const SizedBox(height: 16),
+    ..._branchPicker(ctrl),
     Row(children: [
       _toggleBtn('Телефон', _usePhone, () => setState(() => _usePhone = true)),
       const SizedBox(width: 8),
@@ -155,10 +206,12 @@ class _SetupPageState extends State<SetupPage> {
     ],
     ..._consent(ctrl),
     const SizedBox(height: 16),
-    _primaryBtn('Отправить', ctrl.isLoading.value, () => ctrl.submitContact(
+    _primaryBtn('Подключить компьютер', ctrl.isLoading.value, () => ctrl.submitContact(
       phone: _usePhone ? ruPhoneE164(_phoneCtrl.text) : null,
       name: !_usePhone ? _nameCtrl.text : null,
-    ), enabled: (_usePhone ? _phoneOk : _nameOk) && ctrl.consentOk),
+      branchId: _branchIdToSend(ctrl),
+      branchText: _branchTextToSend(ctrl),
+    ), enabled: (_usePhone ? _phoneOk : _nameOk) && _branchOk(ctrl) && ctrl.consentOk),
   ];
 
   List<Widget> _clarificationStep(AgentController ctrl) {
@@ -187,6 +240,8 @@ class _SetupPageState extends State<SetupPage> {
       _primaryBtn('Отправить', ctrl.isLoading.value, () => ctrl.submitContact(
         phone: needPhone ? ruPhoneE164(_phoneCtrl.text) : null,
         name: !needPhone ? _nameCtrl.text : null,
+        branchId: _branchIdToSend(ctrl),
+        branchText: _branchTextToSend(ctrl),
       ), enabled: (needPhone ? _phoneOk : _nameOk) && ctrl.consentOk),
     ];
   }
