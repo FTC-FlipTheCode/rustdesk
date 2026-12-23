@@ -1,3 +1,4 @@
+import 'pc_upgrade.dart';
 import 'sysinfo_collector.dart' show HealthItem, HealthSeverity, computeHealth;
 
 /// Overall state of the PC for the "Мой компьютер" page: a verdict, how fast the machine is and
@@ -7,7 +8,9 @@ class PcAssessment {
   final String? performance; // Высокая / Средняя / Низкая, null when nothing is known
   final String performanceDetails; // "8 потоков · 16 ГБ ОЗУ · SSD"
   final List<HealthItem> items; // problems first, then the good news
-  const PcAssessment({required this.worst, required this.performance, required this.performanceDetails, required this.items});
+  final UpgradeAssessment? upgrade; // task 44: replace / speed up / fine
+  const PcAssessment({required this.worst, required this.performance, required this.performanceDetails, required this.items,
+      this.upgrade});
 
   /// Body of POST /api/device/{id}/health (bridge stores it, the panel shows and filters by code).
   Map<String, dynamic> toBridgeJson(DateTime now) => {
@@ -16,6 +19,32 @@ class PcAssessment {
         'performance_details': performanceDetails,
         'items': items.take(30).map((i) => i.toJson()).toList(),
         'checked_at': now.toUtc().toIso8601String(),
+        if (upgrade != null) 'upgrade': upgrade!.toBridgeJson(),
+      };
+
+  /// «Обслуживание» on the page: what the technician fixes. What the «Обновление компьютера» block already
+  /// says (HDD, memory, weak processor, Windows 11 that will not install) is not repeated there.
+  List<HealthItem> get maintenance {
+    final shown = upgrade?.level == UpgradeLevel.replace || upgrade?.level == UpgradeLevel.upgrade;
+    if (!shown) return items;
+    final noWin11 = upgrade!.codes.contains('win11_cpu');
+    return items.where((i) => !const {'disk_hdd', 'ram_small', 'cpu_weak'}.contains(i.code)
+        && !(noWin11 && i.code == 'os_eol')).toList();
+  }
+
+  /// Verdict of [maintenance] only (the page badge); the bridge keeps the verdict of all items.
+  HealthSeverity get maintenanceWorst {
+    const order = [HealthSeverity.err, HealthSeverity.warn, HealthSeverity.info];
+    for (final s in order) {
+      if (maintenance.any((i) => i.severity == s)) return s;
+    }
+    return HealthSeverity.ok;
+  }
+
+  String get maintenanceVerdict => switch (maintenanceWorst) {
+        HealthSeverity.err => 'Требует внимания',
+        HealthSeverity.warn => 'Удовлетворительное',
+        _ => 'Хорошее',
       };
 
   String get verdict => switch (worst) {
@@ -180,5 +209,6 @@ PcAssessment assessPc(Map<String, dynamic>? report, DateTime now) {
   const order = [HealthSeverity.err, HealthSeverity.warn, HealthSeverity.info, HealthSeverity.ok];
   items.sort((a, b) => order.indexOf(a.severity).compareTo(order.indexOf(b.severity)));
   final worst = items.isEmpty ? HealthSeverity.ok : items.first.severity;
-  return PcAssessment(worst: worst, performance: performance, performanceDetails: parts.join(' · '), items: items);
+  return PcAssessment(worst: worst, performance: performance, performanceDetails: parts.join(' · '), items: items,
+      upgrade: report == null ? null : assessUpgrade(r, now));
 }

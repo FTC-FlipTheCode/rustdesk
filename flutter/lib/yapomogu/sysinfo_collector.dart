@@ -16,6 +16,7 @@ $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
 $disks = @(Get-CimInstance Win32_LogicalDisk -Filter "DriveType=3" | ForEach-Object {
   [pscustomobject]@{ name = $_.DeviceID.TrimEnd(':'); total_gb = [math]::Round($_.Size / 1GB, 1); free_gb = [math]::Round($_.FreeSpace / 1GB, 1) } })
 $threads = $null; $sysDisk = $null; $lastUpdate = $null; $av = $null; $startup = $null
+$biosDate = $null; $chassis = $null; $ramType = $null; $ramModules = $null; $ramSlots = $null
 if ($extras) {
 $threads = [int](Get-CimInstance Win32_Processor | Measure-Object NumberOfLogicalProcessors -Sum).Sum
 try {
@@ -36,6 +37,15 @@ try {
 } catch {}
 try { $av = @(Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct -ErrorAction Stop | ForEach-Object { [pscustomobject]@{ name = "$($_.displayName)"; state = [int]$_.productState } }) } catch {}
 try { $startup = @(Get-CimInstance Win32_StartupCommand -ErrorAction Stop).Count } catch {}
+# Task 44: how old the PC is and what can be upgraded (BIOS date, laptop or not, memory type and slots).
+try { $b = Get-CimInstance Win32_BIOS -ErrorAction Stop | Select-Object -First 1; if ($b.ReleaseDate) { $biosDate = $b.ReleaseDate.ToString('s') } } catch {}
+try { $ct = @((Get-CimInstance Win32_SystemEnclosure -ErrorAction Stop | Select-Object -First 1).ChassisTypes); if ($ct.Count) { $chassis = [int]$ct[0] } } catch {}
+try {
+  $mods = @(Get-CimInstance Win32_PhysicalMemory -ErrorAction Stop)
+  if ($mods.Count) { $ramModules = $mods.Count; $ramType = [int]$mods[0].SMBIOSMemoryType }
+  $arr = @(Get-CimInstance Win32_PhysicalMemoryArray -ErrorAction Stop | Where-Object { $_.Use -eq 3 })
+  if ($arr.Count) { $ramSlots = [int]($arr | Measure-Object MemoryDevices -Sum).Sum }
+} catch {}
 }
 $lastBoot = $null
 if ($os) { $lastBoot = $os.LastBootUpTime.ToString('s') }   # not inline: `x = if ...` in a hashtable breaks PS 5.1
@@ -47,6 +57,7 @@ $ip = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.InterfaceAlias -
   disks = $disks; ip = "$ip"; last_boot = $lastBoot
   os_build = [int]$os.BuildNumber; cpu_threads = $threads; cpu_load = [int]$cpu.LoadPercentage
   sys_disk = $sysDisk; last_update = $lastUpdate; antivirus = $av; startup_count = $startup
+  bios_date = $biosDate; chassis = $chassis; ram_type = $ramType; ram_modules = $ramModules; ram_slots = $ramSlots
 } | ConvertTo-Json -Depth 3 -Compress
 ''';
 

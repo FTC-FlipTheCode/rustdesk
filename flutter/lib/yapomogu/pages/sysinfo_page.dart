@@ -3,6 +3,8 @@ import 'package:get/get.dart';
 import '../agent_controller.dart';
 import '../sysinfo_collector.dart';
 import '../pc_assessment.dart';
+import '../pc_upgrade.dart';
+import '../bridge_client.dart' show BridgeException;
 
 class SysinfoPage extends StatefulWidget {
   const SysinfoPage({super.key});
@@ -70,6 +72,10 @@ class _SysinfoPageState extends State<SysinfoPage> {
     return SingleChildScrollView(
       padding: const EdgeInsets.all(20),
       child: Column(children: [
+        if (_showUpgrade(s.assessment.upgrade)) ...[
+          _UpgradeCard(upgrade: s.assessment.upgrade!),
+          const SizedBox(height: 16),
+        ],
         _grid([
           _card('ID для подключения', s.peerId, isId: true),
           _card('Компьютер', s.computerName),
@@ -85,6 +91,10 @@ class _SysinfoPageState extends State<SysinfoPage> {
       ]),
     );
   }
+
+  // Task 44: hidden when the company switched offers off, and when the age could not be told.
+  bool _showUpgrade(UpgradeAssessment? u) =>
+      u != null && u.level != UpgradeLevel.unknown && Get.find<AgentController>().upgradeOffers;
 
   Widget _grid(List<Widget> cards) => Wrap(spacing: 12, runSpacing: 12, children: cards);
 
@@ -143,22 +153,23 @@ class _HealthSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final a = assessment;
-    final (badgeBg, badgeFg) = switch (a.worst) {
+    final (badgeBg, badgeFg) = switch (a.maintenanceWorst) {
       HealthSeverity.err => (const Color(0xFFFEE2E2), const Color(0xFFB91C1C)),
       HealthSeverity.warn => (const Color(0xFFFEF9C3), const Color(0xFF854D0E)),
       _ => (const Color(0xFFDCFCE7), const Color(0xFF15803D)),
     };
-    final problems = a.items.where((i) => i.severity != HealthSeverity.ok).length;
+    final items = a.maintenance;
+    final problems = items.where((i) => i.severity != HealthSeverity.ok).length;
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(border: Border.all(color: const Color(0xFFDEE8CB)), borderRadius: BorderRadius.circular(10), color: Colors.white),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
-          const Expanded(child: Text('Состояние компьютера', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Color(0xFF1B2B1F)))),
+          const Expanded(child: Text('Обслуживание', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Color(0xFF1B2B1F)))),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
             decoration: BoxDecoration(color: badgeBg, borderRadius: BorderRadius.circular(99)),
-            child: Text(a.verdict, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: badgeFg)),
+            child: Text(a.maintenanceVerdict, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: badgeFg)),
           ),
           const SizedBox(width: 8),
           OutlinedButton(
@@ -189,7 +200,7 @@ class _HealthSection extends StatelessWidget {
         Text(problems == 0 ? 'Рекомендаций нет — всё в порядке' : 'Рекомендации ($problems)',
             style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF5C685A))),
         const SizedBox(height: 8),
-        ...a.items.map((item) => _HealthItemWidget(item: item)),
+        ...items.map((item) => _HealthItemWidget(item: item)),
       ]),
     );
   }
@@ -221,6 +232,161 @@ class _HealthItemWidget extends StatelessWidget {
             Text(item.subtitle!, style: TextStyle(fontSize: 12, color: titleColor.withOpacity(.75))),
           ],
         ])),
+      ]),
+    );
+  }
+}
+
+/// Task 44: «Обновление компьютера» — the verdict in plain words, what it costs the work, what an upgrade
+/// gives, and one button. No form: the bridge knows the PC and the contact, a manager calls back.
+class _UpgradeCard extends StatefulWidget {
+  final UpgradeAssessment upgrade;
+  const _UpgradeCard({required this.upgrade});
+  @override
+  State<_UpgradeCard> createState() => _UpgradeCardState();
+}
+
+class _UpgradeCardState extends State<_UpgradeCard> {
+  static const _green = Color(0xFF107031);
+  DateTime? _sentAt;
+  bool _sending = false;
+  bool _hidden = false; // the company switched offers off since the last config
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.upgrade.button != null) {
+      Get.find<AgentController>().upgradeRequestSentAt().then((t) {
+        if (mounted && t != null) setState(() => _sentAt = t);
+      });
+    }
+  }
+
+  bool get _recentlySent => _sentAt != null && DateTime.now().difference(_sentAt!).inDays < 30;
+
+  Future<void> _ask() async {
+    final u = widget.upgrade;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(u.button!),
+        content: const Text('Менеджер «Я ПОМОГУ!» свяжется с вами и предложит варианты. '
+            'Это ни к чему не обязывает.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(backgroundColor: _green, foregroundColor: Colors.white),
+            child: const Text('Отправить'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() { _sending = true; _error = null; });
+    try {
+      await Get.find<AgentController>().requestUpgrade();
+      if (mounted) setState(() { _sentAt = DateTime.now(); _sending = false; });
+    } on BridgeException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _sending = false;
+        if (e.statusCode == 403) {
+          _hidden = true;
+        } else {
+          _error = 'Не получилось отправить. Попробуйте позже или напишите нам в чат.';
+        }
+      });
+    } catch (_) {
+      if (mounted) setState(() { _sending = false; _error = 'Нет связи с сервером. Попробуйте позже.'; });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final u = widget.upgrade;
+    if (_hidden) return const SizedBox.shrink();
+    final (bg, border, fg, icon) = switch (u.level) {
+      UpgradeLevel.replace => (const Color(0xFFFFF7ED), const Color(0xFFFED7AA), const Color(0xFF9A3412), Icons.computer),
+      UpgradeLevel.upgrade => (const Color(0xFFFFFBEB), const Color(0xFFFDE68A), const Color(0xFF92400E), Icons.speed),
+      _ => (const Color(0xFFF0FDF4), const Color(0xFFBBF7D0), const Color(0xFF15803D), Icons.check_circle_outline),
+    };
+    const text = Color(0xFF1B2B1F), muted = Color(0xFF5C685A);
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(color: bg, border: Border.all(color: border), borderRadius: BorderRadius.circular(12)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Icon(icon, size: 30, color: fg),
+          const SizedBox(width: 12),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(u.title, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: fg)),
+            if (u.summary.isNotEmpty) ...[
+              const SizedBox(height: 2),
+              Text(u.summary, style: const TextStyle(fontSize: 13, color: muted)),
+            ],
+          ])),
+        ]),
+        if (u.reasons.isNotEmpty) ...[
+          const SizedBox(height: 14),
+          const Text('Чем это мешает', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: muted)),
+          const SizedBox(height: 6),
+          ...u.reasons.map((r) => Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Padding(padding: const EdgeInsets.only(top: 2), child: Icon(Icons.remove_circle_outline, size: 16, color: fg)),
+                  const SizedBox(width: 8),
+                  Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(r.title, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: text)),
+                    Text(r.effect, style: const TextStyle(fontSize: 12, color: muted)),
+                  ])),
+                ]),
+              )),
+        ],
+        if (u.benefits.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          Text(u.level == UpgradeLevel.replace ? 'Что даст новый компьютер' : 'Что даст модернизация',
+              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: muted)),
+          const SizedBox(height: 6),
+          ...u.benefits.map((b) => Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  const Padding(padding: EdgeInsets.only(top: 1), child: Icon(Icons.check, size: 16, color: _green)),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text(b, style: const TextStyle(fontSize: 13, color: text))),
+                ]),
+              )),
+        ],
+        if (u.button != null) ...[
+          const SizedBox(height: 12),
+          if (_recentlySent)
+            Row(children: [
+              const Icon(Icons.mark_email_read_outlined, size: 18, color: _green),
+              const SizedBox(width: 8),
+              Expanded(child: Text(
+                  'Заявка отправлена ${_sentAt!.day.toString().padLeft(2, '0')}.${_sentAt!.month.toString().padLeft(2, '0')} — '
+                  'менеджер свяжется с вами',
+                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: _green))),
+            ])
+          else
+            ElevatedButton(
+              onPressed: _sending ? null : _ask,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: _green, foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+              ),
+              child: _sending
+                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                  : Text(u.button!, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+            ),
+          if (_error != null) ...[
+            const SizedBox(height: 6),
+            Text(_error!, style: const TextStyle(fontSize: 12, color: Color(0xFFB91C1C))),
+          ],
+        ],
       ]),
     );
   }

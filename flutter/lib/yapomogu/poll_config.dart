@@ -17,6 +17,8 @@ class PollConfig {
   final bool paused;
   /// Home screen banners (task 36); none from an older bridge.
   final List<AgentBanner> banners;
+  /// Task 44: the company wants no «Обновление компьютера» offers (panel switch); an older bridge sends nothing.
+  final bool upgradeOffers;
 
   const PollConfig({
     required this.sysinfo,
@@ -28,6 +30,7 @@ class PollConfig {
     required this.limitData,
     required this.paused,
     this.banners = const [],
+    this.upgradeOffers = true,
   });
 
   static const defaults = PollConfig(
@@ -62,6 +65,7 @@ class PollConfig {
       limitData: j['limit_data'] == true,
       paused: j['paused'] == true,
       banners: AgentBanner.listFromJson(j['banners']),
+      upgradeOffers: j['upgrade_offers'] != false,
     );
   }
 
