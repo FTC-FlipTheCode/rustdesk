@@ -166,8 +166,8 @@ void main() {
       expect(q.options, ['Горит лампочка', 'Ничего']);
       expect(ctrl.chatDraft.value, isTrue);
       await ctrl.sendMessage('Горит лампочка');
-      expect(sent.last.url.path, '/api/device/p1/message');
-      expect(jsonDecode(sent.last.body), {'content': 'Горит лампочка'});
+      final reply = sent.lastWhere((r) => r.url.path == '/api/device/p1/message');
+      expect(jsonDecode(reply.body), {'content': 'Горит лампочка'});
     });
 
     test('a technician reply about an older question says which one', () async {
