@@ -6,16 +6,33 @@ import 'agent_secret.dart';
 import 'poll_config.dart';
 import 'requester.dart';
 
+/// A branch of the client's company the employee picks on the registration screen (task 42).
+class BranchInfo {
+  final int id;
+  final String name;
+  const BranchInfo({required this.id, required this.name});
+  factory BranchInfo.fromJson(Map<String, dynamic> j) => BranchInfo(id: j['id'] as int, name: j['name'] as String? ?? '');
+  Map<String, dynamic> toJson() => {'id': id, 'name': name};
+}
+
 class CompanyInfo {
   final int entityId;
   final String companyName;
-  CompanyInfo({required this.entityId, required this.companyName});
-  factory CompanyInfo.fromJson(Map<String, dynamic> j) =>
-      CompanyInfo(entityId: j['entity_id'] as int, companyName: j['company_name'] as String);
+  /// Task 42: active branches A→Z; empty from an older bridge or for a company without branches.
+  final List<BranchInfo> branches;
+  CompanyInfo({required this.entityId, required this.companyName, this.branches = const []});
+  factory CompanyInfo.fromJson(Map<String, dynamic> j) => CompanyInfo(
+        entityId: j['entity_id'] as int,
+        companyName: j['company_name'] as String,
+        branches: (j['branches'] as List<dynamic>? ?? const [])
+            .map((b) => BranchInfo.fromJson(b as Map<String, dynamic>))
+            .toList(),
+      );
 }
 
 class ContactResult {
-  final String status; // "pending", "needs_clarification"
+  /// "confirmed" (task 42: the PC is connected at once), "pending", "needs_clarification"
+  final String status;
   final int? glpiContactId;
   final String? hint; // "add_phone" | "add_name"
   ContactResult({required this.status, this.glpiContactId, this.hint});
@@ -59,8 +76,10 @@ class DeviceStatus {
   final String companyName;
   final String branchName;
   final ConsentInfo consent;
+  /// Task 42: confirmed without anyone telling their name (GPO install) — the agent asks once, optionally.
+  final bool contactMissing;
   DeviceStatus({required this.status, this.glpiContactId, this.contactName = '', this.companyName = '',
-      this.branchName = '', this.consent = ConsentInfo.none});
+      this.branchName = '', this.consent = ConsentInfo.none, this.contactMissing = false});
   factory DeviceStatus.fromJson(Map<String, dynamic> j) => DeviceStatus(
         status: j['status'] as String,
         glpiContactId: j['glpi_contact_id'] as int?,
@@ -70,6 +89,7 @@ class DeviceStatus {
         consent: j['consent'] is Map<String, dynamic>
             ? ConsentInfo.fromJson(j['consent'] as Map<String, dynamic>)
             : ConsentInfo.none,
+        contactMissing: j['contact_missing'] == true,
       );
 }
 
@@ -264,6 +284,8 @@ class BridgeClient {
     String? phone,
     String? name,
     int? consentVersion,
+    int? branchId,
+    String? branchText,
   }) async {
     final data = await _post('/api/identify/contact', {
       'peer_id': peerId,
@@ -271,8 +293,19 @@ class BridgeClient {
       if (phone != null) 'phone': phone,
       if (name != null) 'name': name,
       if (consentVersion != null) 'consent_version': consentVersion,
+      if (branchId != null) 'branch_id': branchId,
+      if (branchText != null && branchText.isNotEmpty) 'branch_text': branchText,
     });
     return ContactResult.fromJson(data);
+  }
+
+  /// Task 42: who sits at a PC that was connected without a name (GPO); true — matched a GLPI contact.
+  Future<bool> saveContact(String peerId, {String? name, String? phone}) async {
+    final data = await _post('/api/device/$peerId/contact', {
+      if (name != null && name.isNotEmpty) 'name': name,
+      if (phone != null && phone.isNotEmpty) 'phone': phone,
+    });
+    return data['matched'] == true;
   }
 
   /// Task 34: the INN is not in GLPI — leave a connection request; the answer is `pending_new_company`.

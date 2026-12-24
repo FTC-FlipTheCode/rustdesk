@@ -11,6 +11,11 @@
 //! bridge and passes it in the RustDesk option `yp-service-enroll-token`; the service trades it for its
 //! own secret and clears the option. A RustDesk ID alone enrols nothing.
 //!
+//! Mass install (task 42, ADR 0019): the client's administrator puts the branch's «Ключ для GPO» into
+//! `HKLM\SOFTWARE\YaPomogu\EnrollKey` (REG_SZ) with GPO Preferences. Right after a silent install, before
+//! anyone signs in, the service sends it to `POST /api/identify/enroll`: the bridge confirms the PC in that
+//! branch and answers with the service secret. Only local administrators (and GPO) can write HKLM.
+//!
 //! Kill switch on the PC: `HKLM\SOFTWARE\YaPomogu\DisableRemoteJobs = 1` (DWORD) — the bridge is told,
 //! queued jobs are rejected, nothing runs.
 
@@ -74,6 +79,20 @@ const JOBS_SERVER: &str = match option_env!("YP_JOBS_SERVER") {
     None => "https://agent.yapomogu.com",
 };
 const ENROLL_TOKEN_OPTION: &str = "yp-service-enroll-token";
+const ENROLL_KEY_VALUE: &str = "EnrollKey";
+
+/// The GPO key's last answer: a refused key is not sent again until the registry holds another one;
+/// anything else waits until `next_try`.
+#[derive(Default)]
+struct GpoEnrolState {
+    refused: String,
+    next_try: Option<Instant>,
+    failures: u32,
+}
+
+lazy_static::lazy_static! {
+    static ref GPO_STATE: Mutex<GpoEnrolState> = Default::default();
+}
 
 pub(crate) fn api_base() -> String {
     JOBS_SERVER.trim_end_matches('/').to_owned()
@@ -207,11 +226,87 @@ pub(crate) fn remote_jobs_disabled() -> bool {
         .unwrap_or(false)
 }
 
+/// The branch's «Ключ для GPO» from the registry (task 42); None when the administrator set none.
+pub(crate) fn gpo_enroll_key() -> Option<String> {
+    use winreg::{enums::HKEY_LOCAL_MACHINE, RegKey};
+    let key: String = RegKey::predef(HKEY_LOCAL_MACHINE)
+        .open_subkey("SOFTWARE\\YaPomogu")
+        .and_then(|k| k.get_value(ENROLL_KEY_VALUE))
+        .ok()?;
+    let key = key.trim().to_owned();
+    (!key.is_empty() && key.len() <= 64).then_some(key)
+}
+
+/// How long to wait after the n-th unsuccessful try (1, 2, 4 … min, at most an hour).
+pub(crate) fn gpo_retry_after(failures: u32) -> Duration {
+    Duration::from_secs((60u64 << failures.min(6)).min(3600))
+}
+
+/// Task 42: enrol with the GPO key; `Ok(None)` — no key, refused, or not now.
+fn enroll_by_gpo_key(base: &str, id: &str) -> ResultType<Option<String>> {
+    let key = match gpo_enroll_key() {
+        Some(k) => k,
+        None => return Ok(None),
+    };
+    {
+        let st = GPO_STATE.lock().unwrap();
+        if st.refused == key || st.next_try.map_or(false, |t| Instant::now() < t) {
+            return Ok(None);
+        }
+    }
+    let url = format!("{}/api/identify/enroll", base);
+    let sent = client(&url)?
+        .post(&url)
+        .timeout(HTTP_TIMEOUT)
+        .json(&json!({ "peer_id": id, "enroll_key": key, "hostname": crate::common::hostname() }))
+        .send();
+    let mut st = GPO_STATE.lock().unwrap();
+    let resp = match sent {
+        Ok(r) => r,
+        Err(e) => {
+            st.failures += 1;
+            st.next_try = Some(Instant::now() + gpo_retry_after(st.failures) + jitter(30));
+            return Err(e.into());
+        }
+    };
+    match resp.status().as_u16() {
+        200 => {
+            st.failures = 0;
+            let v: Value = resp.json()?;
+            let secret = v["service_secret"].as_str().unwrap_or_default().to_owned();
+            if secret.is_empty() {
+                // Confirmed, but the bridge gave this service's secret out before: a technician resets it.
+                log::warn!("yp jobs: confirmed by the GPO key, service already enrolled");
+                st.next_try = Some(Instant::now() + Duration::from_secs(3600));
+                return Ok(None);
+            }
+            save_secret(&secret)?;
+            log::info!("yp jobs: enrolled by the GPO key");
+            event_log("INFORMATION", 102, "Компьютер подключён к поддержке по ключу GPO");
+            Ok(Some(secret))
+        }
+        403 => {
+            log::warn!("yp jobs: the GPO key is refused (re-issued?)");
+            event_log("WARNING", 103, "Ключ GPO (HKLM\\SOFTWARE\\YaPomogu\\EnrollKey) не принят сервером");
+            st.refused = key;
+            Ok(None)
+        }
+        code => {
+            // 202 waits for a technician; 409 rustdesk-api has not seen this ID yet; 429/5xx — later.
+            log::info!("yp jobs: GPO enrol answered {}", code);
+            st.failures += 1;
+            st.next_try = Some(Instant::now() + gpo_retry_after(st.failures) + jitter(30));
+            Ok(None)
+        }
+    }
+}
+
 /// The service's secret; `Ok(None)` = not now (device not confirmed yet, enrolled elsewhere…), try later.
 fn enroll(base: &str, id: &str) -> ResultType<Option<String>> {
     let token = Config::get_option(ENROLL_TOKEN_OPTION);
     if token.is_empty() {
-        return Ok(None); // the agent window hands one over on its next access sync
+        // No agent window token yet: a mass install carries the branch's GPO key instead (task 42).
+        return enroll_by_gpo_key(base, id);
     }
     let url = format!("{}/api/device/{}/service/enroll", base, id);
     let resp = client(&url)?
@@ -649,5 +744,19 @@ fn deliver(base: &str, id: &str, secret: &str, job_id: &str, mut report: Report)
             Err(e) => log::warn!("yp jobs: result of «{}»: {}", report.name, e),
         }
         thread::sleep(Duration::from_secs((5u64 << attempt).min(240)));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gpo_retry_grows_to_an_hour() {
+        assert_eq!(gpo_retry_after(0), Duration::from_secs(60));
+        assert_eq!(gpo_retry_after(1), Duration::from_secs(120));
+        assert_eq!(gpo_retry_after(5), Duration::from_secs(1920));
+        assert_eq!(gpo_retry_after(6), Duration::from_secs(3600));
+        assert_eq!(gpo_retry_after(60), Duration::from_secs(3600));
     }
 }

@@ -180,6 +180,12 @@ class AgentController extends GetxController {
   final RxString clarificationHint = ''.obs; // "add_phone" | "add_name"
   /// The INN of a company that is not in GLPI yet (task 34): the connection request carries it.
   final RxString newCompanyInn = ''.obs;
+  /// Task 42: the company's branches from the INN step; the employee picks one or types theirs.
+  final RxList<BranchInfo> branches = <BranchInfo>[].obs;
+  /// Task 42: connected without a name (GPO install) — «Как к вам обращаться?» once, can be skipped.
+  final RxBool contactMissing = false.obs;
+  final RxBool contactPromptDismissed = false.obs;
+  final RxBool contactSaving = false.obs;
 
   /// Consent text for registration (task 33); null until the bridge answered.
   final Rxn<ConsentInfo> consent = Rxn<ConsentInfo>();
@@ -249,9 +255,12 @@ class AgentController extends GetxController {
     await prefs.setInt('yp_build', kYpBuild);
     await _loadBanners();
     consentCheckedVersion.value = prefs.getInt('yp_consent_checked') ?? 0;
+    contactPromptDismissed.value = prefs.getBool('yp_contact_prompt_dismissed') ?? false;
     final savedStep = prefs.getString('yp_step');
     if (savedStep == null) {
       loadConsent();
+      // Task 42: the RustDesk service may have connected this PC already (GPO key) — no INN to type then.
+      await adoptServerRegistration();
       return;
     }
     newCompanyInn.value = prefs.getString('yp_inn') ?? '';
@@ -259,6 +268,10 @@ class AgentController extends GetxController {
     entityId.value = prefs.getInt('yp_entity_id') ?? 0;
     contactName.value = prefs.getString('yp_contact_name') ?? '';
     branchName.value = prefs.getString('yp_branch_name') ?? '';
+    branches.assignAll((prefs.getStringList('yp_branches') ?? const [])
+        .map((b) => b.split('\t'))
+        .where((p) => p.length == 2 && int.tryParse(p[0]) != null)
+        .map((p) => BranchInfo(id: int.parse(p[0]), name: p[1])));
     step.value = SetupStep.values.firstWhere((s) => s.name == savedStep, orElse: () => SetupStep.inn);
     if (const [SetupStep.inn, SetupStep.contact, SetupStep.needsClarification, SetupStep.newCompany]
         .contains(step.value)) {
@@ -289,6 +302,63 @@ class AgentController extends GetxController {
     await prefs.setString('yp_contact_name', contactName.value);
     await prefs.setString('yp_branch_name', branchName.value);
     await prefs.setString('yp_inn', newCompanyInn.value);
+    await prefs.setStringList('yp_branches', [for (final b in branches) '${b.id}\t${b.name}']);
+  }
+
+  /// Task 42: a PC the RustDesk service already connected with the branch's GPO key — straight to the
+  /// home screen; consent and the employee's name are asked there. Offline or unknown: the INN screen.
+  Future<void> adoptServerRegistration() async {
+    try {
+      final id = await _ensurePeerId();
+      if (await AgentSecret.get() == null) {
+        // Confirmed by the service: the window's key is still free (404 — not registered, 409 — taken).
+        final secret = await bridgeClient.enroll(id);
+        if (secret != null) await AgentSecret.save(secret);
+      }
+      final s = await bridgeClient.deviceStatus(id);
+      if (s.status != 'confirmed' || step.value != SetupStep.inn) return;
+      await _becomeConfirmed(s);
+    } catch (_) {
+      // 404 device_not_found (not registered yet) or offline: the client registers by INN
+    }
+  }
+
+  /// The PC is connected: chat, tickets, reports.
+  Future<void> _becomeConfirmed(DeviceStatus s) async {
+    step.value = SetupStep.confirmed;
+    waitingChatOpen.value = false;
+    stopPolling();
+    connectSse();
+    loadTickets();
+    if (!_reporting) startSysinfoReports();
+    _lastIdentityRefresh = _clock();
+    await applyStatus(s);
+  }
+
+  /// «Как к вам обращаться?» is shown: connected without a name and not skipped.
+  bool get askContact => contactMissing.value && !contactPromptDismissed.value && step.value == SetupStep.confirmed;
+
+  /// Name and/or phone (+7XXXXXXXXXX) of the employee at a PC connected without them; false — not saved.
+  Future<bool> saveContact({String? name, String? phone}) async {
+    contactSaving.value = true;
+    try {
+      await bridgeClient.saveContact(await _ensurePeerId(), name: name?.trim(), phone: phone);
+      contactMissing.value = false;
+      if (name != null && name.trim().isNotEmpty) contactName.value = name.trim();
+      await persistState();
+      refreshIdentity(); // the GLPI contact's own spelling when the phone matched
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      contactSaving.value = false;
+    }
+  }
+
+  /// «Позже»: not asked again on this PC; the technicians see «Контакт не указан» in the panel.
+  Future<void> skipContact() async {
+    contactPromptDismissed.value = true;
+    (await SharedPreferences.getInstance()).setBool('yp_contact_prompt_dismissed', true);
   }
 
   // ── Consent to personal data processing (task 33) ──────────────────────────
@@ -426,6 +496,7 @@ class AgentController extends GetxController {
       final result = await bridgeClient.identifyCompany(inn.trim(), peerId.value);
       companyName.value = result.companyName;
       entityId.value = result.entityId;
+      branches.assignAll(result.branches);
       step.value = SetupStep.contact;
       await persistState();
     } on BridgeException catch (e) {
@@ -444,7 +515,8 @@ class AgentController extends GetxController {
     }
   }
 
-  Future<void> submitContact({String? phone, String? name}) async {
+  /// [branchId] — picked from [branches]; [branchText] — typed in when theirs is not in the list (task 42).
+  Future<void> submitContact({String? phone, String? name, int? branchId, String? branchText}) async {
     error.value = '';
     if (_consentMissing()) return;
     isLoading.value = true;
@@ -456,8 +528,17 @@ class AgentController extends GetxController {
         phone: phone?.trim(),
         name: name?.trim(),
         consentVersion: _consentVersionToSend,
+        branchId: branchId,
+        branchText: branchText?.trim(),
       );
-      if (result.status == 'needs_clarification') {
+      if (result.status == 'confirmed') {
+        // Task 42: the INN and the branch are enough — no technician to wait for.
+        DeviceStatus? s;
+        try {
+          s = await bridgeClient.deviceStatus(peerId.value);
+        } catch (_) {}
+        await _becomeConfirmed(s ?? DeviceStatus(status: 'confirmed'));
+      } else if (result.status == 'needs_clarification') {
         clarificationHint.value = result.hint ?? '';
         step.value = SetupStep.needsClarification;
       } else if (result.status == 'rejected') {
@@ -484,6 +565,14 @@ class AgentController extends GetxController {
       }
       if (e.statusCode == 422 && e.detail == 'consent_required') {
         await _askConsentAgain();
+        return;
+      }
+      if (e.statusCode == 422 && e.detail == 'branch_not_in_company') {
+        // The company's branches changed while the screen was open: back to the INN for a fresh list.
+        error.value = 'Список филиалов изменился. Введите ИНН ещё раз.';
+        step.value = SetupStep.inn;
+        branches.clear();
+        await persistState();
         return;
       }
       error.value = 'Ошибка: ${e.detail}';
@@ -653,13 +742,7 @@ class AgentController extends GetxController {
       // «Попробовать снова», a reset or another poll got in meanwhile: this answer is stale.
       if (gen != _pollGen) return;
       if (status.status == 'confirmed') {
-        step.value = SetupStep.confirmed;
-        waitingChatOpen.value = false;
-        stopPolling();
-        connectSse();
-        loadTickets();
-        if (!_reporting) startSysinfoReports();
-        await applyStatus(status);
+        await _becomeConfirmed(status);
       } else if (status.status == 'rejected') {
         if (step.value != SetupStep.rejected) {
           step.value = SetupStep.rejected;
@@ -711,6 +794,7 @@ class AgentController extends GetxController {
     if (s.contactName.isNotEmpty) contactName.value = s.contactName;
     if (s.companyName.isNotEmpty) companyName.value = s.companyName;
     if (s.branchName.isNotEmpty) branchName.value = s.branchName;
+    contactMissing.value = s.contactMissing;
     await persistState();
   }
 
@@ -755,9 +839,13 @@ class AgentController extends GetxController {
     branchName.value = '';
     entityId.value = 0;
     newCompanyInn.value = '';
+    branches.clear();
+    contactMissing.value = false;
+    contactPromptDismissed.value = false;
     await AgentSecret.forget();
     final prefs = await SharedPreferences.getInstance();
-    for (final k in const ['yp_step', 'yp_company', 'yp_entity_id', 'yp_contact_name', 'yp_branch_name', 'yp_inn']) {
+    for (final k in const ['yp_step', 'yp_company', 'yp_entity_id', 'yp_contact_name', 'yp_branch_name', 'yp_inn',
+        'yp_branches', 'yp_contact_prompt_dismissed']) {
       await prefs.remove(k);
     }
     step.value = SetupStep.inn;

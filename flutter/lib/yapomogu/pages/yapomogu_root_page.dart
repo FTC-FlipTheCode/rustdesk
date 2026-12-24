@@ -7,6 +7,7 @@ import 'home_page.dart';
 import 'consent.dart';
 import 'chat_page.dart';
 import 'package:window_manager/window_manager.dart';
+import 'contact_prompt.dart';
 
 class YapomoguRootPage extends StatelessWidget {
   const YapomoguRootPage({super.key});
@@ -28,6 +29,8 @@ class YapomoguRootPage extends StatelessWidget {
               return const SetupPage();
           }
         })),
+        // Task 42: «Как к вам обращаться?» once for a PC connected without a name (GPO).
+        Positioned.fill(child: ContactGate(ctrl: ctrl)),
         // A new consent text for a registered PC (task 33): over every screen, until accepted.
         Positioned.fill(child: ConsentGate(ctrl: ctrl)),
       ]),
