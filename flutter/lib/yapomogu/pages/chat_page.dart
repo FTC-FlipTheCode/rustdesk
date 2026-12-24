@@ -1,10 +1,12 @@
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../theme.dart';
 import 'package:get/get.dart';
 import '../agent_controller.dart';
 import '../bridge_client.dart';
+import '../clipboard_image.dart';
 import '../screenshot.dart';
 import 'tickets_page.dart' show HistoryView;
 
@@ -62,11 +64,36 @@ class _ChatPageState extends State<ChatPage> {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Не удалось сделать снимок экрана')));
       return;
     }
-    final shot = png;
+    await _confirmAndSend(ctrl, png);
+  }
+
+  /// Ctrl+V: a picture from the clipboard goes like a screenshot (after the same question); text is
+  /// pasted by the field itself.
+  KeyEventResult _onKey(AgentController ctrl, KeyEvent e) {
+    final v = e is KeyDownEvent && e.logicalKey == LogicalKeyboardKey.keyV &&
+        HardwareKeyboard.instance.isControlPressed;
+    if (!v || _pasting) return KeyEventResult.ignored;
+    _pasteImage(ctrl);
+    return KeyEventResult.ignored; // text still reaches the field; a picture-only clipboard pastes nothing
+  }
+
+  bool _pasting = false;
+
+  Future<void> _pasteImage(AgentController ctrl) async {
+    _pasting = true;
+    try {
+      final png = await pastedImage();
+      if (png != null && mounted) await _confirmAndSend(ctrl, png, title: 'Отправить картинку?');
+    } finally {
+      _pasting = false;
+    }
+  }
+
+  Future<void> _confirmAndSend(AgentController ctrl, Uint8List shot, {String title = 'Отправить снимок экрана?'}) async {
     final send = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Отправить снимок экрана?', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+        title: Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
         content: SizedBox(
           width: 460,
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -171,15 +198,20 @@ class _ChatPageState extends State<ChatPage> {
           ),
           const SizedBox(width: 8),
           Expanded(
-            child: TextField(
+            child: Focus(
+              canRequestFocus: false,
+              skipTraversal: true,
+              onKeyEvent: (_, e) => _onKey(ctrl, e),
+              child: TextField(
               controller: _inputCtrl,
               decoration: InputDecoration(
-                hintText: 'Введите сообщение...',
+                hintText: 'Введите сообщение или вставьте картинку (Ctrl+V)...',
                 contentPadding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: Color(0xFFCCD8B8))),
                 focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: Color(0xFF107031), width: 1.5)),
               ),
               onSubmitted: (_) => _send(ctrl),
+            ),
             ),
           ),
           const SizedBox(width: 8),
