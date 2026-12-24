@@ -73,16 +73,59 @@ class DeviceStatus {
       );
 }
 
+/// One row of the chat as the bridge keeps it (task 43). An older bridge sends only id, content, created_at:
+/// sender then defaults to the technician (it only ever served their replies).
 class AgentMessage {
   final int id;
   final String content;
   final String createdAt;
-  AgentMessage({required this.id, required this.content, required this.createdAt});
+  final String sender; // client | technician | assistant | system
+  final String kind; // text | screenshot
+  final int? ticketId;
+  final List<String> options; // quick replies of an assistant question
+  AgentMessage({required this.id, required this.content, required this.createdAt, this.sender = 'technician',
+      this.kind = 'text', this.ticketId, this.options = const []});
   factory AgentMessage.fromJson(Map<String, dynamic> j) => AgentMessage(
         id: j['id'] as int,
-        content: j['content'] as String,
-        createdAt: j['created_at'] as String,
+        content: j['content'] as String? ?? '',
+        createdAt: j['created_at'] as String? ?? '',
+        sender: j['sender'] as String? ?? 'technician',
+        kind: j['kind'] as String? ?? 'text',
+        ticketId: j['ticket_id'] as int?,
+        options: ((j['options'] as List<dynamic>?) ?? const []).map((e) => e.toString()).toList(),
       );
+
+  /// The bridge's UTC time in the PC's own clock; null when missing or unreadable.
+  DateTime? get localTime {
+    if (createdAt.isEmpty) return null;
+    final utc = DateTime.tryParse(createdAt.endsWith('Z') || createdAt.contains('+') ? createdAt : '${createdAt}Z');
+    return utc?.toLocal();
+  }
+}
+
+/// The agent's one chat (task 43): the current question's ticket (null — none yet or only a draft),
+/// its last messages, and whether older ones exist.
+class ChatState {
+  final AgentTicket? ticket;
+  final bool draft;
+  final List<AgentMessage> messages;
+  final bool more;
+  const ChatState({this.ticket, this.draft = false, this.messages = const [], this.more = false});
+  factory ChatState.fromJson(Map<String, dynamic> j) => ChatState(
+        ticket: j['ticket'] == null ? null : AgentTicket.fromJson(j['ticket'] as Map<String, dynamic>),
+        draft: j['draft'] as bool? ?? false,
+        messages: ((j['messages'] as List<dynamic>?) ?? const [])
+            .map((e) => AgentMessage.fromJson(e as Map<String, dynamic>))
+            .toList(),
+        more: j['more'] as bool? ?? false,
+      );
+}
+
+/// A page of one ticket's messages in «История», oldest first.
+class HistoryPage {
+  final List<AgentMessage> messages;
+  final bool more;
+  const HistoryPage(this.messages, this.more);
 }
 
 /// GLPI ticket of this computer as the bridge shows it (status: 1 new … 5 solved, 6 closed).
@@ -289,7 +332,7 @@ class BridgeClient {
       headers: await _h(),
     );
     if (resp.statusCode >= 400) throw BridgeException(resp.statusCode, resp.body);
-    final list = jsonDecode(resp.body) as List<dynamic>;
+    final list = jsonDecode(utf8.decode(resp.bodyBytes)) as List<dynamic>;
     return list.map((e) => AgentMessage.fromJson(e as Map<String, dynamic>)).toList();
   }
 
@@ -319,8 +362,10 @@ class BridgeClient {
     }
   }
 
-  Future<List<AgentTicket>> getTickets(String peerId) async {
-    final resp = await _http.get(Uri.parse('$baseUrl/api/device/$peerId/tickets'), headers: await _h());
+  /// [refresh] — read GLPI now instead of the bridge's copy (up to 5 minutes old).
+  Future<List<AgentTicket>> getTickets(String peerId, {bool refresh = false}) async {
+    final resp = await _http.get(Uri.parse('$baseUrl/api/device/$peerId/tickets${refresh ? '?refresh=1' : ''}'),
+        headers: await _h());
     if (resp.statusCode >= 400) throw BridgeException(resp.statusCode, resp.body);
     final list = jsonDecode(utf8.decode(resp.bodyBytes)) as List<dynamic>;
     return list.map((e) => AgentTicket.fromJson(e as Map<String, dynamic>)).toList();
@@ -332,6 +377,36 @@ class BridgeClient {
     if (resp.statusCode >= 400) throw BridgeException(resp.statusCode, resp.body);
     final t = (jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>)['ticket'];
     return t == null ? null : CurrentTicket.fromJson(t as Map<String, dynamic>);
+  }
+
+  /// The chat on start (task 43). An older bridge answers 404: the caller keeps the in-memory chat.
+  Future<ChatState> getChat(String peerId) async {
+    final resp = await _http.get(Uri.parse('$baseUrl/api/device/$peerId/chat'), headers: await _h());
+    if (resp.statusCode >= 400) throw BridgeException(resp.statusCode, resp.body);
+    return ChatState.fromJson(jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>);
+  }
+
+  /// «История»: messages of one ticket; [before] — the oldest id already shown, for the page before it.
+  Future<HistoryPage> getTicketMessages(String peerId, int ticketId, {int? before, int limit = 50}) async {
+    final query = {'limit': '$limit', if (before != null) 'before': '$before'};
+    final uri = Uri.parse('$baseUrl/api/device/$peerId/tickets/$ticketId/messages').replace(queryParameters: query);
+    final resp = await _http.get(uri, headers: await _h());
+    if (resp.statusCode >= 400) throw BridgeException(resp.statusCode, resp.body);
+    final data = jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>;
+    return HistoryPage(
+      ((data['messages'] as List<dynamic>?) ?? const [])
+          .map((e) => AgentMessage.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      data['more'] as bool? ?? false,
+    );
+  }
+
+  /// «Продолжить в чате»: an open ticket from «История» becomes the chat.
+  Future<ChatState> continueTicket(String peerId, int ticketId) async {
+    final resp = await _http.post(Uri.parse('$baseUrl/api/device/$peerId/tickets/$ticketId/continue'),
+        headers: await _h(), body: '{}');
+    if (resp.statusCode >= 400) throw BridgeException(resp.statusCode, _detail(resp));
+    return ChatState.fromJson(jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>);
   }
 
   /// «Новая заявка»: the next messages make a new ticket instead of joining the open one.

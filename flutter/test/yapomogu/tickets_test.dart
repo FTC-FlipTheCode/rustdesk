@@ -79,8 +79,8 @@ void main() {
       ctrl.handleEvent({'type': 'ticket', 'created': true, 'ticket': _ticket(501, 1, label: 'Новая')});
       ctrl.handleEvent({'type': 'ticket', 'ticket': _ticket(501, 2, label: 'В работе')});
       expect(ctrl.messages.map((m) => m.kind), everyElement(ChatKind.note));
-      expect(ctrl.messages.first.content, contains('#501 создана'));
-      expect(ctrl.messages.last.content, contains('взята в работу'));
+      expect(ctrl.messages.first.content, 'Передали в IT-отдел');
+      expect(ctrl.messages.last.content, 'Вопрос взят в работу · Алексей Петров');
       expect(ctrl.tickets.single.status, 2);
     });
 

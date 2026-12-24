@@ -38,13 +38,67 @@ class ChatMessage {
   final NoteTone tone;
   final AgentTicket? ticket;
   final Uint8List? image;
+  /// A question of the intake assistant (task 43; later an AI): shown apart, with quick replies.
+  final bool assistant;
+  final List<String> options;
+  /// A screenshot the client sent; from the bridge's history there is no picture, only this mark.
+  final bool screenshot;
+  /// «По вопросу «…»» — a technician reply about another (older) question than the chat's.
+  final String context;
   final SendState sendState;
   ChatMessage({this.id, required this.content, required this.isOutgoing, required this.time,
       this.kind = ChatKind.text, this.tone = NoteTone.info, this.ticket, this.image,
+      this.assistant = false, this.options = const [], this.screenshot = false, this.context = '',
       this.sendState = SendState.sent});
 
   ChatMessage withSendState(SendState s) => ChatMessage(id: id, content: content, isOutgoing: isOutgoing,
-      time: time, kind: kind, tone: tone, ticket: ticket, image: image, sendState: s);
+      time: time, kind: kind, tone: tone, ticket: ticket, image: image, assistant: assistant, options: options,
+      screenshot: screenshot, context: context, sendState: s);
+
+  /// A row of the bridge's history as a chat item; [time] already formatted for the screen.
+  factory ChatMessage.fromBridge(AgentMessage m, {String time = '', String context = ''}) {
+    switch (m.sender) {
+      case 'system':
+        return ChatMessage(id: m.id, content: m.content, isOutgoing: true, time: time, kind: ChatKind.note);
+      case 'client':
+        final shot = m.kind == 'screenshot';
+        return ChatMessage(id: m.id, content: shot ? 'Снимок экрана' : m.content, isOutgoing: false, time: time,
+            screenshot: shot);
+      case 'assistant':
+        return ChatMessage(id: m.id, content: m.content, isOutgoing: true, time: time, assistant: true,
+            options: m.options);
+      default:
+        return ChatMessage(id: m.id, content: m.content, isOutgoing: true, time: time, context: context);
+    }
+  }
+}
+
+String _hhmm(DateTime t) => '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+
+/// Time under a message: today — 10:14, another day — 18.12 10:14.
+String chatTime(DateTime? t, {DateTime? now}) {
+  if (t == null) return '';
+  final today = now ?? DateTime.now();
+  if (t.year == today.year && t.month == today.month && t.day == today.day) return _hhmm(t);
+  return '${t.day.toString().padLeft(2, '0')}.${t.month.toString().padLeft(2, '0')} ${_hhmm(t)}';
+}
+
+/// What the chat strip says about the current question (no GLPI numbers: clients do not need them).
+String questionStatus(AgentTicket t) {
+  final who = t.technician.isEmpty ? '' : ' · ${t.technician}';
+  switch (t.status) {
+    case 1:
+      return 'Ваш вопрос передан в IT-отдел';
+    case 2:
+    case 3:
+      return 'Вопрос в работе$who';
+    case 4:
+      return 'Техник ждёт вашего ответа$who';
+    case 5:
+      return 'Техник отметил вопрос решённым — подтвердите';
+    default:
+      return '';
+  }
 }
 
 // Shown to clients who cannot be identified (e.g. company INN not found).
@@ -148,6 +202,13 @@ class AgentController extends GetxController {
   /// The ticket the next chat message joins (variant A); null — the message starts a new ticket.
   final Rxn<CurrentTicket> currentTicket = Rxn<CurrentTicket>();
   final RxBool startingNewTicket = false.obs;
+  /// The question the chat is about (task 43): its ticket, null — none yet (or only a waiting draft).
+  final Rxn<AgentTicket> chatTicket = Rxn<AgentTicket>();
+  /// The client wrote, the bridge waits a moment before passing it on (Ticket Draft).
+  final RxBool chatDraft = false.obs;
+  /// The chat tab shows «История» instead of the chat.
+  final RxBool showHistory = false.obs;
+  bool _chatLoaded = false;
   /// The event stream to the bridge is open (sidebar "Подключён к серверу").
   final RxBool online = false.obs;
   /// Technician messages that arrived while the chat was not on screen.
@@ -672,6 +733,9 @@ class AgentController extends GetxController {
     messages.clear();
     tickets.clear();
     currentTicket.value = null;
+    chatTicket.value = null;
+    chatDraft.value = false;
+    _chatLoaded = false;
     unreadChat.value = 0;
     contactName.value = '';
     companyName.value = '';
@@ -748,10 +812,72 @@ class AgentController extends GetxController {
 
   void _onSseOpen() {
     online.value = true;
-    fetchMissedMessages();
+    _syncChat();
     loadTickets(); // ticket events sent while offline are not replayed
-    refreshCurrentTicket();
     refreshIdentity(); // the registration may have been reset while the stream was down
+  }
+
+  /// The chat from the bridge once (it survives restarts there), then what came while offline.
+  Future<void> _syncChat() async {
+    final loaded = await loadChat();
+    if (!loaded) await refreshCurrentTicket(); // an older bridge: only the «current ticket»
+    await fetchMissedMessages();
+  }
+
+  /// The bridge's chat: on the first connect it fills the (empty) chat, later only the question's state.
+  /// [replace] — «Другой вопрос» or «Продолжить в чате»: the chat becomes what the bridge has.
+  Future<bool> loadChat({bool replace = false}) async {
+    final ChatState state;
+    try {
+      state = await bridgeClient.getChat(await _ensurePeerId());
+    } catch (_) {
+      return false; // an older bridge (404) or offline
+    }
+    _applyChat(state, replace: replace || !_chatLoaded);
+    _chatLoaded = true;
+    return true;
+  }
+
+  void _applyChat(ChatState state, {required bool replace}) {
+    chatTicket.value = state.ticket;
+    chatDraft.value = state.draft;
+    final t = state.ticket;
+    currentTicket.value = t != null && t.status < 5 ? CurrentTicket(id: t.id, title: t.title) : null;
+    if (!replace) return;
+    final fromBridge = [for (final m in state.messages) ChatMessage.fromBridge(m, time: chatTime(m.localTime))];
+    final known = {for (final m in fromBridge) m.id};
+    // Messages that came live before the answer (with ids the bridge did not list) stay after its history.
+    final live = messages.where((m) => m.id != null && !known.contains(m.id) && m.kind == ChatKind.text).toList();
+    messages.assignAll([...fromBridge, ...live]);
+    for (final m in state.messages) {
+      if (m.sender != 'client' && m.id > _lastMessageId) _lastMessageId = m.id;
+    }
+    if (t != null && t.awaitsConfirmation) {
+      messages.add(ChatMessage(content: '', isOutgoing: true, time: '', kind: ChatKind.solve, ticket: t));
+    }
+  }
+
+  /// «История»: a page of one question's messages, oldest first.
+  Future<HistoryPage> ticketHistory(int ticketId, {int? before}) async =>
+      bridgeClient.getTicketMessages(await _ensurePeerId(), ticketId, before: before);
+
+  /// «Продолжить в чате»: an open question from «История» becomes the chat. Null when done, else
+  /// what to tell the client.
+  Future<String?> continueTicket(AgentTicket t) async {
+    try {
+      _applyChat(await bridgeClient.continueTicket(await _ensurePeerId(), t.id), replace: true);
+    } on BridgeException catch (e) {
+      if (e.detail.contains('draft_pending')) {
+        return 'Сейчас передаём ваш новый вопрос в IT-отдел. Попробуйте через несколько секунд.';
+      }
+      if (e.detail.contains('ticket_closed')) return 'Этот вопрос уже решён.';
+      return 'Не получилось. Попробуйте ещё раз.';
+    } catch (_) {
+      return 'Не получилось. Проверьте интернет и попробуйте ещё раз.';
+    }
+    _chatLoaded = true;
+    showHistory.value = false;
+    return null;
   }
 
   Future<void> refreshCurrentTicket() async {
@@ -770,19 +896,25 @@ class AgentController extends GetxController {
     try {
       await bridgeClient.startNewTicket(await _ensurePeerId());
     } catch (_) {
-      _note('Не удалось начать новую заявку. Попробуйте ещё раз.', NoteTone.muted);
+      _note('Не получилось начать новый вопрос. Попробуйте ещё раз.', NoteTone.muted);
       return false;
     } finally {
       startingNewTicket.value = false;
     }
     currentTicket.value = null;
-    _note('Опишите новую проблему — следующее сообщение начнёт новую заявку. Заявка #${t.id} остаётся у техника',
+    chatTicket.value = null;
+    messages.clear(); // the previous question stays in «История»
+    _note('Опишите новый вопрос — передадим его в IT-отдел. Ответы по прежнему вопросу тоже придут сюда',
         NoteTone.muted);
     return true;
   }
 
   void _trackCurrentTicket(AgentTicket t, bool created) {
     final current = currentTicket.value;
+    if (created || chatTicket.value?.id == t.id) {
+      chatTicket.value = t;
+      if (created) chatDraft.value = false;
+    }
     if (created) {
       currentTicket.value = CurrentTicket(id: t.id, title: t.title);
     } else if (t.status >= 5) {
@@ -804,9 +936,9 @@ class AgentController extends GetxController {
   /// Technician messages the bridge kept while the agent was offline or reconnecting.
   Future<void> fetchMissedMessages() async {
     try {
-      final missed = await bridgeClient.getMessages(peerId.value, since: _lastMessageId);
+      final missed = await bridgeClient.getMessages(peerId.value, since: 0);
       for (final m in missed) {
-        _addTechnicianMessage(m.id, m.content);
+        _addBridgeMessage(m);
       }
     } catch (_) {
       // the next reconnect tries again
@@ -834,13 +966,34 @@ class AgentController extends GetxController {
       onTicketEvent(AgentTicket.fromJson(event['ticket'] as Map<String, dynamic>), created: event['created'] == true);
       return;
     }
-    _addTechnicianMessage(event['id'] as int?, event['content'] as String? ?? '');
+    final id = event['id'];
+    if (id is int) {
+      _addBridgeMessage(AgentMessage.fromJson({...event, 'created_at': event['created_at'] ?? ''}));
+    } else {
+      _addTechnicianMessage(null, event['content'] as String? ?? '');
+    }
   }
 
-  void _addTechnicianMessage(int? id, String content) {
-    // A missed message fetched on reconnect can also arrive live before its ack lands.
-    if (id != null && messages.any((m) => m.id == id)) return;
-    final msg = ChatMessage(id: id, content: content, isOutgoing: true, time: _nowTime());
+  /// A technician reply or an assistant question, live or fetched after a reconnect.
+  void _addBridgeMessage(AgentMessage m) {
+    final chat = chatTicket.value;
+    var context = '';
+    if (m.ticketId != null && chat != null && m.ticketId != chat.id) {
+      final other = tickets.firstWhereOrNull((t) => t.id == m.ticketId);
+      context = other == null || other.title.isEmpty ? 'По прежнему вопросу' : 'По вопросу «${other.title}»';
+    }
+    final msg = ChatMessage.fromBridge(m, time: _nowTime(), context: context);
+    if (m.sender == 'assistant') chatDraft.value = true;
+    _addTechnicianMessage(m.id, m.content, msg);
+  }
+
+  void _addTechnicianMessage(int? id, String content, [ChatMessage? shown]) {
+    // A missed message fetched on reconnect can also arrive live, or be in the chat loaded on start.
+    if (id != null && messages.any((m) => m.id == id)) {
+      bridgeClient.ackMessage(peerId.value, id).catchError((_) {});
+      return;
+    }
+    final msg = shown ?? ChatMessage(id: id, content: content, isOutgoing: true, time: _nowTime());
     // A missed message fetched on reconnect goes before technician messages that are newer than it.
     final newer = id == null ? -1 : _firstTechnicianMessageAfter(id);
     if (newer < 0) {
@@ -875,19 +1028,21 @@ class AgentController extends GetxController {
     _trackCurrentTicket(t, created);
     final who = t.technician.isEmpty ? '' : ' · ${t.technician}';
     if (created) {
-      _note('Заявка #${t.id} создана · «${t.title}»');
+      _note('Передали в IT-отдел');
       return;
     }
+    // The chat's own question needs no name; another one is told by its title (no GLPI numbers).
+    final which = chatTicket.value?.id == t.id || t.title.isEmpty ? 'Вопрос' : 'Вопрос «${t.title}»';
     switch (t.status) {
       case 2:
       case 3:
-        _note('Заявка #${t.id} взята в работу$who');
+        _note('$which взят в работу$who');
         break;
       case 4:
-        _note('Заявка #${t.id} ждёт вашего ответа$who');
+        _note('Техник ждёт вашего ответа$who');
         break;
       case 5:
-        _note('Заявка #${t.id} отмечена как решённая', NoteTone.good);
+        _note('$which отмечен как решённый', NoteTone.good);
         _removeCards(t.id);
         messages.add(ChatMessage(content: '', isOutgoing: true, time: _nowTime(), kind: ChatKind.solve, ticket: t));
         if (!_chatVisible) {
@@ -895,7 +1050,7 @@ class AgentController extends GetxController {
         }
         break;
       case 6:
-        _note('Заявка #${t.id} закрыта', NoteTone.muted);
+        _note('$which закрыт', NoteTone.muted);
         break;
     }
   }
@@ -903,13 +1058,13 @@ class AgentController extends GetxController {
   void _removeCards(int ticketId) =>
       messages.removeWhere((m) => (m.kind == ChatKind.solve || m.kind == ChatKind.rate) && m.ticket?.id == ticketId);
 
-  Future<void> loadTickets() async {
+  Future<void> loadTickets({bool refresh = false}) async {
     ticketsLoading.value = true;
     ticketsError.value = '';
     try {
-      tickets.assignAll(await bridgeClient.getTickets(await _ensurePeerId()));
+      tickets.assignAll(await bridgeClient.getTickets(await _ensurePeerId(), refresh: refresh));
     } catch (_) {
-      ticketsError.value = 'Не удалось загрузить заявки. Проверьте интернет и попробуйте ещё раз.';
+      ticketsError.value = 'Не удалось загрузить историю. Проверьте интернет и попробуйте ещё раз.';
     } finally {
       ticketsLoading.value = false;
     }
@@ -920,19 +1075,22 @@ class AgentController extends GetxController {
     try {
       await bridgeClient.answerSolution(await _ensurePeerId(), t.id, accepted: accepted, comment: comment);
     } catch (_) {
-      _note('Не удалось отправить ответ по заявке #${t.id}. Попробуйте ещё раз.', NoteTone.muted);
+      _note('Не удалось отправить ответ. Попробуйте ещё раз.', NoteTone.muted);
       return false;
     }
     _removeCards(t.id);
     if (accepted) {
       final closed = t.copyWith(status: 6, statusLabel: 'Закрыта', isOpen: false);
       _upsertTicket(closed);
+      if (chatTicket.value?.id == t.id) chatTicket.value = closed;
       messages.add(ChatMessage(content: 'Да, всё работает', isOutgoing: false, time: _nowTime()));
       messages.add(ChatMessage(content: '', isOutgoing: true, time: _nowTime(), kind: ChatKind.rate, ticket: closed));
     } else {
-      _upsertTicket(t.copyWith(status: 2, statusLabel: 'В работе'));
+      final reopened = t.copyWith(status: 2, statusLabel: 'В работе');
+      _upsertTicket(reopened);
+      if (chatTicket.value?.id == t.id) chatTicket.value = reopened;
       messages.add(ChatMessage(content: 'Нет, проблема осталась', isOutgoing: false, time: _nowTime()));
-      _note('Заявка #${t.id} снова в работе. Техник получил ваше сообщение.');
+      _note('Вопрос снова в работе. Техник получил ваше сообщение — напишите, что осталось.');
     }
     return true;
   }
@@ -946,13 +1104,23 @@ class AgentController extends GetxController {
     }
     _removeCards(t.id);
     _upsertTicket(t.copyWith(rating: value));
-    _note('Спасибо! Оценка ${'★' * value} сохранена в заявке #${t.id}', NoteTone.good);
+    _note('Спасибо! Оценка ${'★' * value} сохранена', NoteTone.good);
     return true;
   }
 
   void postponeRating(AgentTicket t) {
     _removeCards(t.id);
-    _note('Оценить можно позже в разделе «Мои заявки»', NoteTone.muted);
+    _note('Оценить можно позже во вкладке «История»', NoteTone.muted);
+  }
+
+  /// Writing after the question was closed starts a new one: a divider, and the bridge's draft takes it.
+  void _startQuestionIfNone() {
+    final t = chatTicket.value;
+    if (t != null && t.status >= 6) {
+      chatTicket.value = null;
+      _note('Новый вопрос', NoteTone.muted);
+    }
+    if (chatTicket.value == null) chatDraft.value = true;
   }
 
   Future<bool> sendScreenshot(Uint8List png) async {
@@ -962,14 +1130,16 @@ class AgentController extends GetxController {
       _note('Снимок не отправился. Попробуйте ещё раз.', NoteTone.muted);
       return false;
     }
-    messages.add(ChatMessage(content: 'Снимок экрана', isOutgoing: false, time: _nowTime(), image: png));
-    _note('Снимок отправлен в IT-отдел и приложен к заявке', NoteTone.muted);
+    _startQuestionIfNone();
+    messages.add(ChatMessage(content: 'Снимок экрана', isOutgoing: false, time: _nowTime(), image: png, screenshot: true));
+    _note('Снимок отправлен в IT-отдел', NoteTone.muted);
     return true;
   }
 
   /// The bubble shows «отправляется…», then nothing (sent) or «Не отправлено · Повторить» (task 41).
   Future<bool> sendMessage(String content) async {
     if (content.trim().isEmpty) return false;
+    _startQuestionIfNone();
     final msg = ChatMessage(content: content.trim(), isOutgoing: false, time: _nowTime(), sendState: SendState.sending);
     messages.add(msg);
     return _deliver(msg);

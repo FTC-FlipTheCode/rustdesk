@@ -111,7 +111,7 @@ void main() {
       expect(await ctrl.startNewTicket(), isTrue);
       expect(sent.last.url.path, '/api/device/p1/ticket/new');
       expect(ctrl.currentTicket.value, isNull);
-      expect(ctrl.messages.last.content, contains('новую заявку'));
+      expect(ctrl.messages.single.content, contains('новый вопрос'));
     });
 
     test('a failed «Новая заявка» keeps the current ticket', () async {
