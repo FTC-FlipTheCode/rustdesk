@@ -346,6 +346,19 @@ class BridgeClient {
     if (resp.statusCode >= 400) throw BridgeException(resp.statusCode, resp.body);
   }
 
+  /// Task 44: «Подобрать новый компьютер» / «Ускорить этот компьютер». "created", or "exists" while the
+  /// earlier request is still open. BridgeException 403 upgrade_offers_off, 409 not_confirmed, 503 glpi_unavailable.
+  Future<String> requestUpgrade(String peerId) async =>
+      (await _post('/api/device/$peerId/upgrade-request', {}))['status']?.toString() ?? 'created';
+
+  /// When this PC last asked for an upgrade, or null (also on an older bridge).
+  Future<DateTime?> upgradeRequestSentAt(String peerId) async {
+    final resp = await _http.get(Uri.parse('$baseUrl/api/device/$peerId/upgrade-request'), headers: await _h());
+    if (resp.statusCode != 200) return null;
+    final sent = (jsonDecode(resp.body) as Map<String, dynamic>)['sent_at'];
+    return sent is String ? DateTime.tryParse(sent)?.toLocal() : null;
+  }
+
   /// Hardware snapshot; the bridge answers 204 with an empty body.
   Future<void> reportSysinfo(String peerId, Map<String, dynamic> report) async {
     final resp = await _http.post(

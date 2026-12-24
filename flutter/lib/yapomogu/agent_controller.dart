@@ -596,6 +596,19 @@ class AgentController extends GetxController {
 
   bool get isPolling => _pollTimer?.isActive ?? false;
 
+  /// Task 44: show «Обновление компьютера» and its button (the company may switch offers off in the panel).
+  bool get upgradeOffers => config.upgradeOffers;
+
+  Future<String> requestUpgrade() async => bridgeClient.requestUpgrade(await _ensurePeerId());
+
+  Future<DateTime?> upgradeRequestSentAt() async {
+    try {
+      return await bridgeClient.upgradeRequestSentAt(await _ensurePeerId());
+    } catch (_) {
+      return null;
+    }
+  }
+
   void startPolling() {
     _pollTimer?.cancel();
     _pollElapsed = 0;
