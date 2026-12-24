@@ -78,6 +78,9 @@ mod yapomogu_checks;
 // [yapomogu] software inventory and Windows updates (task 26)
 #[cfg(target_os = "windows")]
 mod yapomogu_inventory;
+// [yapomogu] the service goes back to the active session after a technician picked another one
+#[cfg(target_os = "windows")]
+pub(crate) mod yapomogu_session;
 
 #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
 pub mod clipboard_file;

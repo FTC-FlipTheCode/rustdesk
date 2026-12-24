@@ -696,6 +696,7 @@ async fn run_service(_arguments: Vec<OsString>) -> ResultType<()> {
     let mut h_process = launch_server(session_id, true).await.unwrap_or(NULL);
     let mut incoming = ipc::new_listener(crate::POSTFIX_SERVICE).await?;
     let mut stored_usid = None;
+    let mut idle_since: Option<Instant> = None; // [yapomogu] nobody connected since (yapomogu_session.rs)
     loop {
         let sids: Vec<_> = get_available_sessions(false)
             .iter()
@@ -764,6 +765,25 @@ async fn run_service(_arguments: Vec<OsString>) -> ResultType<()> {
                         continue;
                     }
                     let mut close_sent = false;
+                    // [yapomogu] A session the technician picked is kept only while somebody is connected.
+                    if stored_usid == Some(session_id) && tmp != session_id {
+                        let count = ipc::get_controlled_session_count(1000).await.ok();
+                        if count == Some(0) {
+                            idle_since.get_or_insert_with(Instant::now);
+                        } else {
+                            idle_since = None;
+                        }
+                        let idle = idle_since.map(|t| t.elapsed()).unwrap_or_default();
+                        if crate::yapomogu_session::release_picked_session(
+                            stored_usid, session_id, tmp, count, idle,
+                        ) {
+                            log::info!("picked session {} released, back to {}", session_id, tmp);
+                            stored_usid = None;
+                            idle_since = None;
+                        }
+                    } else {
+                        idle_since = None;
+                    }
                     if tmp != session_id && stored_usid != Some(session_id) {
                         log::info!("session changed from {} to {}", session_id, tmp);
                         session_id = tmp;
