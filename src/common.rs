@@ -1295,6 +1295,9 @@ fn get_api_server_(api: String, custom: String) -> String {
         return api.to_owned();
     }
     let s0 = get_custom_rendezvous_server(custom);
+    if let Some(api) = yapomogu_api_server(&s0) {
+        return api.to_owned();
+    }
     if !s0.is_empty() {
         let s = crate::increase_port(&s0, -2);
         if s == s0 {
@@ -1309,6 +1312,21 @@ fn get_api_server_(api: String, custom: String) -> String {
         }
     }
     "https://admin.rustdesk.com".to_owned()
+}
+
+/// [agent] Our rustdesk-api sits behind nginx at https://agent.yapomogu.com, not at http://<host>:21114.
+/// Without this an agent installed without the `licensed-` name derived a dead address (or the public one):
+/// it posted no connection audit (the journal, «подключение начато» in GLPI tickets) and no heartbeat.
+const YP_API_SERVER: &str = "https://agent.yapomogu.com";
+
+fn yapomogu_api_server(rendezvous: &str) -> Option<&'static str> {
+    let host = rendezvous.trim().split(':').next().unwrap_or("");
+    // Empty: the built-in rendezvous server, which in this fork is ours.
+    if host.is_empty() || host.eq_ignore_ascii_case("agent.yapomogu.com") {
+        Some(YP_API_SERVER)
+    } else {
+        None
+    }
 }
 
 #[inline]
@@ -3280,6 +3298,15 @@ mod tests {
             get_api_server_("".to_owned(), "2001:db8::1".to_owned()),
             "http://[2001:db8::1]:21114"
         );
+    }
+
+    #[test]
+    fn test_yapomogu_api_server() {
+        assert_eq!(yapomogu_api_server(""), Some("https://agent.yapomogu.com"));
+        assert_eq!(yapomogu_api_server("agent.yapomogu.com"), Some("https://agent.yapomogu.com"));
+        assert_eq!(yapomogu_api_server("AGENT.yapomogu.com:21116"), Some("https://agent.yapomogu.com"));
+        assert_eq!(yapomogu_api_server("10.0.0.5"), None);
+        assert_eq!(yapomogu_api_server("2001:db8::1"), None);
     }
 
     #[test]
