@@ -29,6 +29,15 @@ class ChatAttention {
   const ChatAttention(this.kind, this.text);
 }
 
+/// «[Файл: Акт.pdf]» — how the bridge keeps an attached file in the chat history → «Акт.pdf».
+String? fileFromHistory(String content) {
+  final m = RegExp(r'^\[Файл: (.+)\]$').firstMatch(content.trim());
+  return m?.group(1);
+}
+
+/// Attached files: up to the bridge's limit, checked here so a big file fails at once, not after uploading.
+const kAgentFileMaxBytes = 25 * 1024 * 1024;
+
 class ChatMessage {
   final int? id;
   final String content;
@@ -62,8 +71,9 @@ class ChatMessage {
         return ChatMessage(id: m.id, content: m.content, isOutgoing: true, time: time, kind: ChatKind.note);
       case 'client':
         final shot = m.kind == 'screenshot';
-        return ChatMessage(id: m.id, content: shot ? 'Снимок экрана' : m.content, isOutgoing: false, time: time,
-            screenshot: shot);
+        final file = m.kind == 'file' ? fileFromHistory(m.content) : null;
+        return ChatMessage(id: m.id, content: shot ? 'Снимок экрана' : (file != null ? '📎 $file' : m.content),
+            isOutgoing: false, time: time, screenshot: shot);
       case 'assistant':
         return ChatMessage(id: m.id, content: m.content, isOutgoing: true, time: time, assistant: true,
             options: m.options);
@@ -1234,6 +1244,28 @@ class AgentController extends GetxController {
     _startQuestionIfNone();
     messages.add(ChatMessage(content: 'Снимок экрана', isOutgoing: false, time: _nowTime(), image: png, screenshot: true));
     _note('Снимок отправлен в IT-отдел', NoteTone.muted);
+    return true;
+  }
+
+  /// A file the client attached (📎, dropped, Ctrl+V): to the ticket's chat and GLPI, like a screenshot.
+  Future<bool> sendFile(String name, Uint8List data) async {
+    if (data.length > kAgentFileMaxBytes) {
+      _note('Файл «$name» больше 25 МБ — отправьте его через облако или архивом поменьше.', NoteTone.muted);
+      return false;
+    }
+    if (data.isEmpty) {
+      _note('Файл «$name» пустой — отправлять нечего.', NoteTone.muted);
+      return false;
+    }
+    try {
+      await bridgeClient.sendFile(await _ensurePeerId(), name, data);
+    } catch (_) {
+      _note('Файл «$name» не отправился. Попробуйте ещё раз.', NoteTone.muted);
+      return false;
+    }
+    _startQuestionIfNone();
+    final picture = RegExp(r'\.(png|jpe?g|gif|bmp|webp)$', caseSensitive: false).hasMatch(name);
+    messages.add(ChatMessage(content: '📎 $name', isOutgoing: false, time: _nowTime(), image: picture ? data : null));
     return true;
   }
 

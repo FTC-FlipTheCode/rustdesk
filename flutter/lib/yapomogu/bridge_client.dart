@@ -474,6 +474,14 @@ class BridgeClient {
     if (resp.statusCode >= 400) throw BridgeException(resp.statusCode, resp.body);
   }
 
+  /// Any attached file, raw body; the bridge zips unusual types itself (≤ 25 МБ).
+  Future<void> sendFile(String peerId, String name, Uint8List data) async {
+    final uri = Uri.parse('$baseUrl/api/device/$peerId/file').replace(queryParameters: {'name': name});
+    final resp = await _http.post(uri, headers: await _h('application/octet-stream'), body: data)
+        .timeout(const Duration(minutes: 5));
+    if (resp.statusCode >= 400) throw BridgeException(resp.statusCode, resp.body);
+  }
+
   /// Staff name for a technician's RustDesk ID, or null when the panel does not know it.
   /// Whether [rustdeskId] is in the panel's «Сотрудники» (task 41): staff with a name, unknown (404), or
   /// unverified when the bridge could not say.

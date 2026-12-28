@@ -6,28 +6,37 @@ import 'package:flutter_hbb/yapomogu/clipboard_image.dart';
 void main() {
   final png = Uint8List.fromList([137, 80, 78, 71]);
 
-  test('a picture is asked for only when the clipboard has no text', () async {
+  test('the clipboard is read only when it has no text', () async {
     var asked = 0;
-    Future<Uint8List?> image() async {
+    Future<ClipboardPaste> read() async {
       asked++;
-      return png;
+      return ClipboardPaste(image: png);
     }
 
-    expect(await pastedImage(text: () async => 'привет', image: image), isNull);
+    expect(await pasted(text: () async => 'привет', read: read), isNull);
     expect(asked, 0);
-    expect(await pastedImage(text: () async => null, image: image), png);
-    expect(await pastedImage(text: () async => '', image: image), png);
+    expect((await pasted(text: () async => null, read: read))!.image, png);
+    expect((await pasted(text: () async => '', read: read))!.image, png);
     expect(asked, 2);
   });
 
-  test('no picture in the clipboard: nothing to send', () async {
-    expect(await pastedImage(text: () async => null, image: () async => null), isNull);
+  test('nothing in the clipboard', () async {
+    final p = await pasted(text: () async => null, read: () async => const ClipboardPaste());
+    expect(p!.isEmpty, isTrue);
   });
 
-  test('the script reads a screenshot or a copied picture file and writes PNG to the given path', () {
+  test('copied files come one path a line (exit 4), anything else is no files', () {
+    expect(clipboardFiles(4, 'C:\\Акт.pdf\r\nC:\\setup.exe\r\n\r\n'), ['C:\\Акт.pdf', 'C:\\setup.exe']);
+    expect(clipboardFiles(0, 'C:\\x.pdf'), isEmpty);
+    expect(clipboardFiles(3, ''), isEmpty);
+  });
+
+  test('the script reads files, a bitmap or PNG data and writes PNG to the given path', () {
     final s = clipboardImageScript(r"C:\Temp\it's.png");
-    expect(s, contains('Clipboard]::GetImage()'));
     expect(s, contains('GetFileDropList()'));
+    expect(s, contains('exit 4'));
+    expect(s, contains('Clipboard]::GetImage()'));
+    expect(s, contains("ContainsData('PNG')"));
     expect(s, contains(r"Save('C:\Temp\it''s.png'"));
     expect(s, contains('-gt 2560'));
     expect(s, isNot(contains('OUT')));

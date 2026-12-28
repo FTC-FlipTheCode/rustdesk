@@ -1,11 +1,15 @@
+import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:desktop_drop/desktop_drop.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../theme.dart';
 import 'package:get/get.dart';
 import '../agent_controller.dart';
 import '../bridge_client.dart';
+import '../chat_markdown.dart';
 import '../clipboard_image.dart';
 import '../screenshot.dart';
 import 'tickets_page.dart' show HistoryView;
@@ -18,12 +22,14 @@ class ChatPage extends StatefulWidget {
 
 class _ChatPageState extends State<ChatPage> {
   final _inputCtrl = TextEditingController();
+  final _inputFocus = FocusNode();
   final _scrollCtrl = ScrollController();
   bool _capturing = false;
 
   @override
   void dispose() {
     _inputCtrl.dispose();
+    _inputFocus.dispose();
     _scrollCtrl.dispose();
     super.dispose();
   }
@@ -67,26 +73,86 @@ class _ChatPageState extends State<ChatPage> {
     await _confirmAndSend(ctrl, png);
   }
 
-  /// Ctrl+V: a picture from the clipboard goes like a screenshot (after the same question); text is
-  /// pasted by the field itself.
+  /// Enter sends, Shift+Enter starts a new line; Ctrl+V of a picture or copied files sends them (text is
+  /// pasted by the field itself).
   KeyEventResult _onKey(AgentController ctrl, KeyEvent e) {
-    final v = e is KeyDownEvent && e.logicalKey == LogicalKeyboardKey.keyV &&
-        HardwareKeyboard.instance.isControlPressed;
-    if (!v || _pasting) return KeyEventResult.ignored;
-    _pasteImage(ctrl);
+    if (e is! KeyDownEvent) return KeyEventResult.ignored;
+    final keys = HardwareKeyboard.instance;
+    if ((e.logicalKey == LogicalKeyboardKey.enter || e.logicalKey == LogicalKeyboardKey.numpadEnter) &&
+        !keys.isShiftPressed) {
+      _send(ctrl);
+      return KeyEventResult.handled;
+    }
+    if (e.logicalKey == LogicalKeyboardKey.keyV && keys.isControlPressed && !_pasting) {
+      _paste(ctrl, quietIfText: true);
+    }
     return KeyEventResult.ignored; // text still reaches the field; a picture-only clipboard pastes nothing
   }
 
   bool _pasting = false;
 
-  Future<void> _pasteImage(AgentController ctrl) async {
+  /// [quietIfText]: Ctrl+V with text in the clipboard is the field's own paste, nothing to say.
+  Future<void> _paste(AgentController ctrl, {bool quietIfText = false}) async {
     _pasting = true;
     try {
-      final png = await pastedImage();
-      if (png != null && mounted) await _confirmAndSend(ctrl, png, title: 'Отправить картинку?');
+      final p = quietIfText ? await pasted() : await readClipboard();
+      if (p == null || !mounted) return;
+      if (p.image != null) {
+        await _confirmAndSend(ctrl, p.image!, title: 'Отправить картинку?');
+      } else if (p.files.isNotEmpty) {
+        await _sendPaths(ctrl, p.files);
+      } else {
+        _snack(p.error != null
+            ? 'Не удалось прочитать буфер обмена. Прикрепите файл кнопкой 📎.'
+            : 'В буфере обмена нет картинки или файла.');
+      }
     } finally {
       _pasting = false;
     }
+  }
+
+  void _snack(String text) =>
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text), duration: const Duration(seconds: 4)));
+
+  Future<void> _pickFiles(AgentController ctrl) async {
+    final r = await FilePicker.platform.pickFiles(allowMultiple: true, dialogTitle: 'Прикрепить файл');
+    if (r == null) return;
+    await _sendPaths(ctrl, r.files.map((f) => f.path).whereType<String>().toList());
+  }
+
+  Future<void> _sendPaths(AgentController ctrl, List<String> paths) async {
+    for (final path in paths) {
+      final f = File(path);
+      final name = path.split(RegExp(r'[\\/]')).last;
+      if (await FileSystemEntity.isDirectory(path)) {
+        _snack('Папку «$name» отправить нельзя — заархивируйте её в ZIP.');
+        continue;
+      }
+      if (!await f.exists()) continue;
+      if (await f.length() > kAgentFileMaxBytes) {
+        _snack('Файл «$name» больше 25 МБ.');
+        continue;
+      }
+      await _sendOne(ctrl, name, await f.readAsBytes());
+    }
+  }
+
+  Future<void> _sendOne(AgentController ctrl, String name, Uint8List data) async {
+    setState(() => _uploading++);
+    try {
+      await ctrl.sendFile(name, data);
+      _scrollDown();
+    } finally {
+      if (mounted) setState(() => _uploading--);
+    }
+  }
+
+  int _uploading = 0;
+  bool _dragging = false;
+
+  void _format(TextEditingValue Function(TextEditingValue) edit) {
+    _inputCtrl.value = edit(_inputCtrl.value);
+    _inputFocus.requestFocus();
   }
 
   Future<void> _confirmAndSend(AgentController ctrl, Uint8List shot, {String title = 'Отправить снимок экрана?'}) async {
@@ -144,6 +210,36 @@ class _ChatPageState extends State<ChatPage> {
   }
 
   Widget _chat(AgentController ctrl) {
+    return DropTarget(
+      onDragEntered: (_) => setState(() => _dragging = true),
+      onDragExited: (_) => setState(() => _dragging = false),
+      onDragDone: (d) async {
+        setState(() => _dragging = false);
+        await _sendPaths(ctrl, d.files.map((f) => f.path).toList());
+      },
+      child: Stack(children: [
+        _chatColumn(ctrl),
+        if (_dragging)
+          Positioned.fill(
+            child: IgnorePointer(
+              child: Container(
+                margin: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: const Color(0xE6F3FBE3),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: YpColors.green, width: 2),
+                ),
+                alignment: Alignment.center,
+                child: const Text('Отпустите — файл уйдёт в IT-отдел',
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: YpColors.green)),
+              ),
+            ),
+          ),
+      ]),
+    );
+  }
+
+  Widget _chatColumn(AgentController ctrl) {
     return Column(children: [
       _QuestionStrip(ctrl: ctrl),
       Expanded(
@@ -178,56 +274,127 @@ class _ChatPageState extends State<ChatPage> {
         }),
       ),
       Container(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.fromLTRB(12, 6, 12, 12),
         decoration: const BoxDecoration(border: Border(top: BorderSide(color: Color(0xFFDEE8CB)))),
-        child: Row(children: [
-          Tooltip(
-            message: 'Отправить снимок экрана',
-            child: OutlinedButton(
-              onPressed: _capturing ? null : () => _screenshot(ctrl),
-              style: OutlinedButton.styleFrom(
-                minimumSize: const Size(44, 44),
-                padding: EdgeInsets.zero,
-                side: const BorderSide(color: Color(0xFFCCD8B8)),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-              ),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Row(children: [
+            _FormatButton(icon: Icons.format_bold, tip: 'Жирный (выделите текст)', onTap: () => _format((v) => mdWrap(v, '**'))),
+            _FormatButton(icon: Icons.format_italic, tip: 'Курсив', onTap: () => _format((v) => mdWrap(v, '*'))),
+            _FormatButton(icon: Icons.format_list_bulleted, tip: 'Список', onTap: () => _format(mdList)),
+            const SizedBox(width: 8),
+            const Expanded(
+              child: Text('Enter — отправить, Shift+Enter — новая строка. Файлы можно перетащить сюда.',
+                  maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, color: YpColors.muted)),
+            ),
+            if (_uploading > 0) ...[
+              const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 1.6)),
+              const SizedBox(width: 6),
+              const Text('Отправляем файл…', style: TextStyle(fontSize: 11, color: YpColors.muted)),
+            ],
+          ]),
+          const SizedBox(height: 6),
+          Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+            _SideButton(
+              tip: 'Отправить снимок экрана',
+              onTap: _capturing ? null : () => _screenshot(ctrl),
               child: _capturing
                   ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
                   : const Icon(Icons.photo_camera_outlined, size: 20, color: Color(0xFF44503F)),
             ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Focus(
-              canRequestFocus: false,
-              skipTraversal: true,
-              onKeyEvent: (_, e) => _onKey(ctrl, e),
-              child: TextField(
-              controller: _inputCtrl,
-              decoration: InputDecoration(
-                hintText: 'Введите сообщение или вставьте картинку (Ctrl+V)...',
-                contentPadding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: Color(0xFFCCD8B8))),
-                focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: Color(0xFF107031), width: 1.5)),
+            const SizedBox(width: 6),
+            _SideButton(
+              tip: 'Прикрепить файл (до 25 МБ)',
+              onTap: () => _pickFiles(ctrl),
+              child: const Icon(Icons.attach_file, size: 20, color: Color(0xFF44503F)),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Focus(
+                canRequestFocus: false,
+                skipTraversal: true,
+                onKeyEvent: (_, e) => _onKey(ctrl, e),
+                child: TextField(
+                  controller: _inputCtrl,
+                  focusNode: _inputFocus,
+                  minLines: 1,
+                  maxLines: 6,
+                  keyboardType: TextInputType.multiline,
+                  textInputAction: TextInputAction.newline,
+                  contextMenuBuilder: (ctx, state) => AdaptiveTextSelectionToolbar.buttonItems(
+                    anchors: state.contextMenuAnchors,
+                    buttonItems: [
+                      ...state.contextMenuButtonItems,
+                      ContextMenuButtonItem(
+                        label: 'Вставить картинку или файл',
+                        onPressed: () {
+                          ContextMenuController.removeAny();
+                          _paste(ctrl);
+                        },
+                      ),
+                    ],
+                  ),
+                  decoration: InputDecoration(
+                    hintText: 'Введите сообщение, вставьте картинку (Ctrl+V) или перетащите файл…',
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: Color(0xFFCCD8B8))),
+                    focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: Color(0xFF107031), width: 1.5)),
+                  ),
+                ),
               ),
-              onSubmitted: (_) => _send(ctrl),
             ),
+            const SizedBox(width: 8),
+            ElevatedButton(
+              onPressed: () => _send(ctrl),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF107031),
+                minimumSize: const Size(0, 44),
+                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+              ),
+              child: const Text('Отправить', style: TextStyle(fontSize: 13, color: Colors.white)),
             ),
-          ),
-          const SizedBox(width: 8),
-          ElevatedButton(
-            onPressed: () => _send(ctrl),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF107031),
-              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-            ),
-            child: const Text('Отправить', style: TextStyle(fontSize: 13, color: Colors.white)),
-          ),
+          ]),
         ]),
       ),
     ]);
   }
+}
+
+class _FormatButton extends StatelessWidget {
+  final IconData icon;
+  final String tip;
+  final VoidCallback onTap;
+  const _FormatButton({required this.icon, required this.tip, required this.onTap});
+  @override
+  Widget build(BuildContext context) => Tooltip(
+        message: tip,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(6),
+          child: Padding(padding: const EdgeInsets.all(5), child: Icon(icon, size: 18, color: const Color(0xFF44503F))),
+        ),
+      );
+}
+
+class _SideButton extends StatelessWidget {
+  final String tip;
+  final VoidCallback? onTap;
+  final Widget child;
+  const _SideButton({required this.tip, required this.onTap, required this.child});
+  @override
+  Widget build(BuildContext context) => Tooltip(
+        message: tip,
+        child: OutlinedButton(
+          onPressed: onTap,
+          style: OutlinedButton.styleFrom(
+            minimumSize: const Size(44, 44),
+            padding: EdgeInsets.zero,
+            side: const BorderSide(color: Color(0xFFCCD8B8)),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+          ),
+          child: child,
+        ),
+      );
 }
 
 const kCurrentTicketStripBg = Color(0xFFF3FBE3);
@@ -405,7 +572,9 @@ class MessageBubble extends StatelessWidget {
             ClipRRect(borderRadius: BorderRadius.circular(6), child: Image.memory(msg.image!, width: 220, fit: BoxFit.cover)),
             const SizedBox(height: 6),
           ],
-          Text(msg.content, style: TextStyle(fontSize: 13, color: isIn ? const Color(0xFF1B2B1F) : Colors.white, height: 1.45)),
+          ChatText(msg.content,
+              style: TextStyle(fontSize: 13, color: isIn ? const Color(0xFF1B2B1F) : Colors.white, height: 1.45),
+              linkColor: isIn ? YpColors.green : const Color(0xFFD9F99D)),
           if (_footer.isNotEmpty) ...[
             const SizedBox(height: 4),
             Text(_footer, style: TextStyle(fontSize: 11, color: isIn ? YpColors.muted : Colors.white70)),
