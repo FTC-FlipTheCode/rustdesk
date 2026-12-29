@@ -88,6 +88,23 @@ void main() {
       expect(await AgentSecret.get(), 'new');
     });
 
+    test('after a registration reset the service gets its token with the new key in the same round', () async {
+      SharedPreferences.setMockInitialValues({'yp_agent_secret': 'old'});
+      final handed = <String>[];
+      final client = BridgeClient(baseUrl: 'http://test', httpClient: MockClient((req) async {
+        if (req.url.path == '/api/device/p1/enroll') return _json({'agent_secret': 'new'});
+        if (req.headers['X-Agent-Secret'] != 'new') return _json({'detail': 'bad_agent_secret'}, 403);
+        if (req.url.path == '/api/device/p1/service/token') return _json({'token': 'tok-2', 'expires_in': 600});
+        return _json({'unattended': false, 'password': null});
+      }));
+      final sync = AccessSync(
+          bridge: client, getPeerId: () async => 'p1', apply: (p) async {}, handOverServiceToken: (t) async => handed.add(t));
+
+      await sync.sync();
+
+      expect(handed, ['tok-2']);
+    });
+
     test('enrolls once, keeps the secret and applies the plan each round', () async {
       SharedPreferences.setMockInitialValues({});
       var enrolls = 0;

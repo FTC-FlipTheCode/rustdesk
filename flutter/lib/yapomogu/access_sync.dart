@@ -55,6 +55,8 @@ class AccessSync {
         await AgentSecret.forget();
         secret = await _secret(peerId);
         if (secret == null) return;
+        // The service lost its key too (registration reset): hand it a token with the new key at once.
+        await _serviceToken(peerId, secret);
         state = await bridge.fetchAccess(peerId, secret);
       }
       if (state == null) return;

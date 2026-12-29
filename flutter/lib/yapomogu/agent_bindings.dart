@@ -43,8 +43,10 @@ class AgentBindings {
     if (_chatAsked) controller.requestOpenChat(); // started by a click on a notification
     AgentUpdater(bridge: client, getPeerId: getPeerId, isPaused: () => controller.paused).start();
     IconRefresh.runOnce(kYpBuild); // after an update: drop Explorer's cached RustDesk icon
-    AccessSync(bridge: client, getPeerId: getPeerId, apply: applyAccessPlan,
-        handOverServiceToken: handOverServiceToken, enforceClick: enforceClickApproval).start();
+    final access = AccessSync(bridge: client, getPeerId: getPeerId, apply: applyAccessPlan,
+        handOverServiceToken: handOverServiceToken, enforceClick: enforceClickApproval)
+      ..start();
+    controller.onConfirmed = () => access.sync();
     ConfigWatcher(bridge: client, getPeerId: getPeerId, apply: controller.applyConfig).start();
   }
 }

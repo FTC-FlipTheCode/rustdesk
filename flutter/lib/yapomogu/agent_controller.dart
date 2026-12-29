@@ -158,6 +158,10 @@ class AgentController extends GetxController {
   /// notification (attention.dart). Null in tests and in the connection-manager window.
   final void Function(ChatAttention)? onAttention;
 
+  /// The PC was just connected (or connected again after «Сбросить регистрацию»): the agent bindings
+  /// ask AccessSync to take the access key and hand the service its token now, not at the hourly check.
+  void Function()? onConfirmed;
+
   final BannerStore _bannerStore;
   late final BannerImageCache _bannerImages;
   final DateTime Function() _clock;
@@ -343,6 +347,7 @@ class AgentController extends GetxController {
     if (!_reporting) startSysinfoReports();
     _lastIdentityRefresh = _clock();
     await applyStatus(s);
+    onConfirmed?.call();
   }
 
   /// «Как к вам обращаться?» is shown: connected without a name and not skipped.
