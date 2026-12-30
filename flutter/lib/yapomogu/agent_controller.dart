@@ -158,9 +158,10 @@ class AgentController extends GetxController {
   /// notification (attention.dart). Null in tests and in the connection-manager window.
   final void Function(ChatAttention)? onAttention;
 
-  /// The PC was just connected (or connected again after «Сбросить регистрацию»): the agent bindings
-  /// ask AccessSync to take the access key and hand the service its token now, not at the hourly check.
-  void Function()? onConfirmed;
+  /// Re-read the access state now, not at the hourly check (the agent bindings run AccessSync): when the
+  /// PC was just connected (or connected again after «Сбросить регистрацию») — the access key and the
+  /// service token; and on «access_changed» — a technician switched unattended access or the password.
+  void Function()? checkAccessNow;
 
   final BannerStore _bannerStore;
   late final BannerImageCache _bannerImages;
@@ -347,7 +348,7 @@ class AgentController extends GetxController {
     if (!_reporting) startSysinfoReports();
     _lastIdentityRefresh = _clock();
     await applyStatus(s);
-    onConfirmed?.call();
+    checkAccessNow?.call();
   }
 
   /// «Как к вам обращаться?» is shown: connected without a name and not skipped.
@@ -1076,6 +1077,10 @@ class AgentController extends GetxController {
   void handleEvent(Map<String, dynamic> event) {
     if (event['type'] == 'registration_reset') {
       forgetRegistration();
+      return;
+    }
+    if (event['type'] == 'access_changed') {
+      checkAccessNow?.call();
       return;
     }
     if (event['type'] == 'ticket') {

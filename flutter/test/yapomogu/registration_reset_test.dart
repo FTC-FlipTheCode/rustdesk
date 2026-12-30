@@ -69,6 +69,17 @@ void main() {
     ctrl.onClose();
   });
 
+  test('access_changed re-reads the access state at once and is not a chat message', () async {
+    SharedPreferences.setMockInitialValues(Map.of(_saved));
+    final ctrl = _ctrl(_forgotten());
+    var checks = 0;
+    ctrl.checkAccessNow = () => checks++;
+    ctrl.handleEvent({'type': 'access_changed'});
+    expect(checks, 1);
+    expect(ctrl.messages, isEmpty);
+    ctrl.onClose();
+  });
+
   test('other errors and an offline bridge keep the registration', () async {
     SharedPreferences.setMockInitialValues(Map.of(_saved));
     final ctrl = _ctrl(MockClient((_) async => _json({'detail': 'glpi_unavailable'}, 503)));

@@ -119,7 +119,7 @@ void main() {
   test('once connected the agent takes its access key at once, not at the next hourly check', () async {
     final ctrl = await atContactStep();
     var asked = 0;
-    ctrl.onConfirmed = () => asked++;
+    ctrl.checkAccessNow = () => asked++;
     status = () => _json({'status': 'confirmed', 'company_name': 'ООО Ромашка', 'branch_name': 'Центр'});
 
     await ctrl.submitContact(phone: '+79131234567', branchId: 3);

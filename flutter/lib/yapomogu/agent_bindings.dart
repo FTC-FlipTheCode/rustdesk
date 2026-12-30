@@ -46,7 +46,7 @@ class AgentBindings {
     final access = AccessSync(bridge: client, getPeerId: getPeerId, apply: applyAccessPlan,
         handOverServiceToken: handOverServiceToken, enforceClick: enforceClickApproval)
       ..start();
-    controller.onConfirmed = () => access.sync();
+    controller.checkAccessNow = () => access.sync();
     ConfigWatcher(bridge: client, getPeerId: getPeerId, apply: controller.applyConfig).start();
   }
 }
